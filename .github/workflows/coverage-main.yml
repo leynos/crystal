@@ -1,0 +1,133 @@
+name: Coverage (main)
+
+# This workflow is the repository's only CodeScene caller. CodeScene
+# accepts `cs-coverage upload` only for analysed branches, so main-branch
+# coverage is uploaded here; pull requests generate coverage in ci.yml for
+# their own ratchet and never receive the token or contact CodeScene. This
+# workflow also advances the coverage ratchet baseline: caches saved on main
+# are readable by every pull-request run, so the baseline written here is the
+# one a pull request's ratchet compares against.
+#
+# workflow_dispatch is mandatory, not a convenience: merges performed by
+# the automerge workflow's GITHUB_TOKEN do not fire push-event workflows,
+# so automerged changes to main only receive coverage when this workflow
+# is dispatched. The dependabot-automerge caller dispatches it as soon as it
+# observes that its pull request merged. A merge path that still fails to
+# dispatch, such as an auto-merge armed by the shared workflow and completed
+# later by GitHub, is covered by the daily dispatch in
+# coverage-backstop.yml. The shared CV-005 publisher contract permits only
+# push and workflow_dispatch here, so the schedule cannot live in this file.
+# The upload is guarded on the token being present, so a generated repository
+# that has not yet been onboarded to CodeScene skips it cleanly.
+
+'on':
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Publishers queue rather than race or cancel. Runs in the group never
+# overlap, and a newer trigger replaces an older pending run; nothing here
+# promises that runs start in commit order. The baseline is published for
+# every successful run on main: a dispatched run measures the same trunk
+# commit a push would, and a GITHUB_TOKEN merge may produce no push at all.
+# The `publish-baseline` expression keeps a run started from any other ref
+# from advancing the baseline, because the upload itself is main-only.
+concurrency:
+  group: coverage-main-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  coverage-upload:
+    runs-on: ubuntu-latest
+    # CV-005 permits the CodeScene credential in this one job only. Restrict
+    # this environment to the `main` branch in repository settings: GitHub
+    # then refuses a branch dispatch of the workflow before the job runs,
+    # rather than relying on the upload step's own ref guard. The template
+    # cannot configure that protection rule for the generated repository.
+    environment: codescene
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: always
+      BUILD_PROFILE: debug
+    steps:
+      - uses: actions/checkout@900f2210b1d28bbbd0bd22d17926b9e224e8f231
+        with:
+          persist-credentials: false
+      - name: Setup Rust
+        uses: leynos/shared-actions/.github/actions/setup-rust@1123a35f1cc7810f65bfffa5ea4c8b981d6c0090
+        with:
+          rustflags: -D warnings
+          install-mold: 'true'
+          install-clang-lld: 'true'
+      - name: Log Rust compiler configuration
+        run: |-
+          rustc --version
+          printf 'Base RUSTFLAGS: %s\n' "$RUSTFLAGS"
+      - name: Install test runner
+        env:
+          RUSTFLAGS: ""
+        run: cargo binstall --no-confirm --locked cargo-nextest
+      # Compile-time contract tests run before coverage so their nested Cargo
+      # invocations are not instrumented and do not compete for the cache.
+      - name: Run compile-time UI tests
+        run: make test-ui
+      # As in ci.yml: the UI lane already ran the compile-time targets, and the
+      # shared coverage action always runs workspace nextest. Deselecting them
+      # in the project's nextest profile keeps their nested Cargo builds out of
+      # the instrumented run, where they would repeat work without the
+      # serialized group. They stay in the crate, so an explicit `[[test]]`
+      # declaration keeps pointing at an existing file.
+      - name: Exclude compile-time targets from the coverage build
+        run: scripts/exclude-ui-targets.sh
+      - name: Log coverage linker configuration
+        run: |
+          echo "Coverage linker: clang"
+          echo "Coverage RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=lld"
+          echo "Coverage CFLAGS: -fuse-ld=lld"
+          echo "Coverage LDFLAGS: -fuse-ld=lld"
+      - name: Test and Measure Coverage
+        uses: leynos/shared-actions/.github/actions/generate-coverage@1123a35f1cc7810f65bfffa5ea4c8b981d6c0090
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+          RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=lld
+          # The doctest run reads RUSTDOCFLAGS, as `make test` sets it.
+          RUSTDOCFLAGS: --cfg docsrs -D warnings
+          CFLAGS: -fuse-ld=lld
+          LDFLAGS: -fuse-ld=lld
+        with:
+          output-path: lcov.info
+          format: lcov
+          with-ratchet: 'true'
+          # Match `make test`'s scope (all targets, all features, doctests), so
+          # this job is the project's only test execution in CI and the
+          # ratchet baseline measures the same code the pull request gate runs.
+          all-targets: 'true'
+          all-features: 'true'
+          doctests: 'true'
+          # A push event is not the only way main changes: an automerge caller
+          # dispatches this workflow, and a GITHUB_TOKEN merge produces no push
+          # event at all. Publish the baseline whenever the measured ref is
+          # main, and leave any other ref's baseline untouched.
+          publish-baseline: ${{ github.ref == 'refs/heads/main' && 'always' || 'auto' }}
+      # Publishes whether the token exists, and nothing else. The token is in
+      # no `env` on this workflow: the upload is a composite action whose
+      # nested steps inherit the calling step's `env`. GitHub evaluates the
+      # expression before it sends the command to the runner, so this shell
+      # receives only `true` or `false`; the upload alone receives the token,
+      # as its input.
+      - name: Check CodeScene token availability
+        id: codescene_token
+        run: echo "available=${{ secrets.CS_ACCESS_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
+      # The ref guard is not redundant with the push branch filter: a
+      # dispatch runs from whichever branch started it, and the upload action
+      # does not check the ref itself. No checksum input is passed: the
+      # uploader pins cs-coverage through its own manifest and rejects a
+      # non-empty `installer-checksum`.
+      - name: Upload coverage data to CodeScene
+        if: steps.codescene_token.outputs.available == 'true' && github.ref == 'refs/heads/main'
+        uses: leynos/shared-actions/.github/actions/upload-codescene-coverage@1123a35f1cc7810f65bfffa5ea4c8b981d6c0090
+        with:
+          format: lcov
+          mode: upload
+          access-token: ${{ secrets.CS_ACCESS_TOKEN }}

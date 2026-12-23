@@ -1,0 +1,19 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: 83f35a2
+_src_path: git@github.com:leynos/agent-template-rust
+crates_io_categories:
+- development-tools
+dev_target: x86_64-unknown-linux-gnu
+enable_polonius: true
+flavour: app
+github_repository: leynos/crystal
+homepage_url: https://df12.studio/
+license_email: pmcintosh@df12.net
+license_holder: Payton McIntosh
+license_year: 2026
+package_description: A GitHub web hook relay
+package_keywords: ''
+package_name: crystal
+project_name: Crystal
+repository_url: https://github.com/leynos/crystal
+rust_nightly_date: '2026-12-17'

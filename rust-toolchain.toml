@@ -1,0 +1,14 @@
+# This project relies on the Polonius alpha borrow checker, which is the default
+# from nightly-2026-08-06. Keep the dated pin at or after that date, reproducible,
+# and review docs/polonius.md before changing it.
+# This file is the single source of truth for the compiler, its components, and
+# the toolchain. `scripts/check-build-tools.sh` reads both the
+# channel and the component list from here rather than duplicating either.
+[toolchain]
+channel = "nightly-2026-12-17"
+components = [
+  "clippy",
+  "llvm-tools-preview",
+  "rust-analyzer",
+  "rustfmt",
+]
