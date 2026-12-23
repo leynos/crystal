@@ -29,7 +29,9 @@ compact and omits build output such as `target/`.
 │       └── release.yml
 
 ├── docs/
+│   ├── adrs/
 │   ├── contents.md
+│   ├── crystal-design.md
 │   ├── developers-guide.md
 
 │   ├── polonius.md
@@ -37,6 +39,9 @@ compact and omits build output such as `target/`.
 │   ├── repository-layout.md
 │   ├── users-guide.md
 │   └── ...
+├── openapi/
+│   ├── crystal.yaml
+│   └── examples/
 ├── scripts/
 │   ├── build-tools-common.sh
 │   ├── check-build-tools.sh
@@ -94,8 +99,12 @@ compact and omits build output such as `target/`.
 
 - `docs/`: Holds long-lived reference documentation, guides, style rules, and
   design material.
+- `docs/adrs/`: Holds Architecture Decision Records.
+- `docs/crystal-design.md`: Describes the relay's design.
 - `docs/contents.md`: Indexes the documentation set and should be updated when
   documentation files are added, renamed, or removed.
+- `openapi/crystal.yaml`: Defines the relay's HTTP contract.
+- `openapi/examples/`: Holds example payloads that the contract references.
 - `docs/users-guide.md`: Explains how to use the generated project and its
   public build and test commands.
 - `docs/developers-guide.md`: Explains the contributor workflow and local

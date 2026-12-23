@@ -17,6 +17,17 @@ documentation set.
 - [Polonius borrow-checker policy](polonius.md) records the nightly compiler
   contract, borrow-centric design rules, and audit tags used by this project.
 
+## Design
+
+- [Crystal design](crystal-design.md) explains the relay's architecture,
+  guarantees, failure behaviour and verification.
+- [ADR 0001](adrs/adr-0001-store-the-queue-in-redb.md) proposes redb as the
+  durable queue store.
+- [ADR 0002](adrs/adr-0002-terminate-mutual-tls-in-caddy.md) records the choice
+  of Caddy to authenticate consumers.
+- [OpenAPI description](../openapi/crystal.yaml) defines the HTTP contract for
+  client authors.
+
 ## Rust reference material
 
 - [Reliable testing in Rust via dependency injection](reliable-testing-in-rust-via-dependency-injection.md)
