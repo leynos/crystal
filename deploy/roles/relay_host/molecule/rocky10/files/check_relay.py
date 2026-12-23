@@ -34,11 +34,20 @@ def connect(port, certificate=None):
     return Connection("relay.test", port, context=context, timeout=10)
 
 
-def status(port, method, path, certificate=None, body=None, headers=None):
-    """Return the status of one request, or ``refused`` when TLS fails."""
-    connection = connect(port, certificate)
+def status(port, method, path, certificate=None):
+    """Return the status of a request without a body."""
+    return answer(connect(port, certificate), method, path)
+
+
+def deliver(body, headers):
+    """Return the status of a delivery, sent as GitHub sends it."""
+    return answer(connect(443), "POST", "/webhooks/github", body, headers)
+
+
+def answer(connection, *request):
+    """Send a request and return its status, or ``refused`` when TLS fails."""
     try:
-        connection.request(method, path, body, headers or {})
+        connection.request(*request)
         return connection.getresponse().status
     except (ssl.SSLError, ConnectionError):
         return "refused"
@@ -73,9 +82,8 @@ def main():
         "X-GitHub-Event": "check_run",
     }
     wait_for_health()
-    hook = "/webhooks/github"
-    expect("signed", status(443, "POST", hook, None, BODY, headers), 202)
-    expect("altered", status(443, "POST", hook, None, BODY + b" ", headers), 401)
+    expect("signed", deliver(BODY, headers), 202)
+    expect("altered", deliver(BODY + b" ", headers), 401)
     for path in ("/v1/events", "/metrics", "/webhooks/github/x"):
         expect(f"public {path}", status(443, "GET", path), 404)
     for certificate in (None, "unlisted", "foreign"):
