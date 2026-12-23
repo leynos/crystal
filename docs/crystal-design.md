@@ -111,15 +111,22 @@ redb.
 
 ### 5.1 Accepting a delivery
 
-1. Take one of 4 body slots, or answer `503 busy`.
-2. Read at most 25 MiB within 5 seconds, or answer `413` or `408`.
-3. Check the signature in constant time, or answer `401`.
-4. Check the GitHub headers, or answer `400`.
-5. Commit the record, then answer `202`.
+1. Check that the GitHub headers are present, or answer `400`. A missing
+   signature answers `401`.
+2. Reserve memory for the declared length, or for 25 MiB when no length is
+   declared. A longer declared length answers `413`.
+3. Read the body, or answer `413` when it exceeds 25 MiB. Steps 2 and 3
+   together may take 5 seconds, after which the answer is `408`.
+4. Check the signature in constant time, or answer `401`.
+5. Commit the record, then answer `202`. A commit that takes longer than
+   4 seconds answers `503 busy`, although it may still complete.
 
-Four slots bound the bodies held in memory to 100 MiB. A repeated
-`X-GitHub-Delivery` is queued again, because an operator may have requested the
-redelivery on purpose.
+Reservations share a budget of 100 MiB. A fixed number of request slots would
+bound memory equally well, but would refuse a burst of small deliveries that
+fits in memory easily. Slow requests that declare large bodies can still occupy
+the budget for 5 seconds at a time. The relay has no defence against a
+sustained attack of that kind. A repeated `X-GitHub-Delivery` is queued again,
+because an operator may have requested the redelivery on purpose.
 
 ### 5.2 Delivering an event
 
@@ -162,7 +169,7 @@ One redb database holds two tables. A single write transaction updates both.
 
 | Table        | Key             | Value                                                          |
 | ------------ | --------------- | -------------------------------------------------------------- |
-| `deliveries` | Sequence, `u64` | Encoded delivery record                                        |
+| `deliveries` | Sequence, `u64` | Format version, JSON metadata and body                         |
 | `state`      | Name            | Next sequence, pending bytes and the last acknowledged receipt |
 
 _Table 2: Database tables._
@@ -239,9 +246,10 @@ playbook never deletes a volume.
 
 _Table 4: Properties and how each is checked._
 
-INV1 must also fail when commits use `Durability::None`; otherwise the test
-proves nothing. It relies on the operating system and block storage honouring a
-sync request, which is not tested here.
+The simulated disk keeps an arbitrary subset of unsynced writes, not only their
+prefix. INV1 must also fail when commits use `Durability::None`; otherwise the
+test proves nothing. It relies on the operating system and block storage
+honouring a sync request, which is not tested here.
 
 Molecule tests run the provisioning tasks against a fake Scaleway API. They do
 not show that the real API accepts the same requests; only a real deployment

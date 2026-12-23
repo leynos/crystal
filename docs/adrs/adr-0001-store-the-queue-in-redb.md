@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed.
+Accepted. The power-loss property test in `tests/relay/durability.rs` passes,
+and fails when commits are not synced.
 
 ## Date
 

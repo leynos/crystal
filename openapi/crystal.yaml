@@ -346,6 +346,7 @@ components:
             - missing_header
             - invalid_header
             - invalid_signature
+            - incomplete_body
             - body_timeout
             - body_too_large
             - queue_full

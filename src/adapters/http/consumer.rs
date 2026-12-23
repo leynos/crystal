@@ -1,0 +1,148 @@
+//! The consumer listener, which streams deliveries and takes receipts.
+
+use std::{convert::Infallible, time::Duration};
+
+use axum::{
+    Router,
+    extract::{Path, State},
+    http::{StatusCode, header},
+    response::{
+        IntoResponse,
+        Response,
+        sse::{Event, KeepAlive, Sse},
+    },
+    routing::{get, post},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use futures_util::{Stream, stream};
+use metrics_exporter_prometheus::PrometheusHandle;
+use serde::Serialize;
+use time::OffsetDateTime;
+
+use super::problem::Problem;
+use crate::{
+    domain::{Delivery, DeliveryMetadata, ReceiptId},
+    queue::{AckOutcome, QueueDepth},
+    service::{RelayService, Status, StreamItem, Subscription},
+};
+
+const KEEP_ALIVE: Duration = Duration::from_secs(15);
+
+#[derive(Clone)]
+struct Metrics {
+    service: RelayService,
+    handle: PrometheusHandle,
+}
+
+/// Builds the routes for the consumer listener.
+pub fn router(service: RelayService, handle: PrometheusHandle) -> Router {
+    let metrics = Metrics {
+        service: service.clone(),
+        handle,
+    };
+    Router::new()
+        .route("/v1/events", get(events))
+        .route("/v1/receipts/{receipt}/ack", post(acknowledge))
+        .with_state(service)
+        .merge(
+            Router::new()
+                .route("/metrics", get(render_metrics))
+                .with_state(metrics),
+        )
+}
+
+/// The JSON document in a `webhook` event.
+#[derive(Serialize)]
+struct Payload<'a> {
+    #[serde(flatten)]
+    metadata: &'a DeliveryMetadata,
+    body_base64: String,
+}
+
+/// Counts a stream as active for as long as it exists.
+struct ActiveStream(Subscription);
+
+impl ActiveStream {
+    fn new(subscription: Subscription) -> Self {
+        metrics::gauge!("crystal_streams_active").increment(1.0);
+        Self(subscription)
+    }
+}
+
+impl Drop for ActiveStream {
+    fn drop(&mut self) { metrics::gauge!("crystal_streams_active").decrement(1.0); }
+}
+
+async fn events(State(service): State<RelayService>) -> Response {
+    if service.status() != Status::Running {
+        return Problem::StorageUnavailable.into_response();
+    }
+    let events = event_stream(ActiveStream::new(service.subscribe()));
+    let keep_alive = KeepAlive::new().interval(KEEP_ALIVE).text("keep-alive");
+    let body = Sse::new(events).keep_alive(keep_alive);
+    ([(header::CACHE_CONTROL, "no-store")], body).into_response()
+}
+
+fn event_stream(active: ActiveStream) -> impl Stream<Item = Result<Event, Infallible>> {
+    stream::unfold(active, |mut stream| async move {
+        let item = stream.0.next().await?;
+        Some((Ok(encode(&item)?), stream))
+    })
+}
+
+/// Encodes an item, or ends the stream if it cannot be represented.
+fn encode(item: &StreamItem) -> Option<Event> {
+    match item {
+        StreamItem::Delivery(delivery) => encode_delivery(delivery),
+        StreamItem::Superseded => Some(Event::default().event("superseded").data("{}")),
+    }
+}
+
+fn encode_delivery(delivery: &Delivery) -> Option<Event> {
+    let payload = Payload {
+        metadata: &delivery.metadata,
+        body_base64: STANDARD.encode(&delivery.body),
+    };
+    Event::default()
+        .event("webhook")
+        .id(delivery.receipt().to_string())
+        .json_data(payload)
+        .inspect_err(|error| tracing::error!(%error, "delivery cannot be encoded"))
+        .ok()
+}
+
+async fn acknowledge(
+    State(service): State<RelayService>,
+    Path(text): Path<String>,
+) -> Result<StatusCode, Problem> {
+    let receipt = ReceiptId::parse(&text).ok_or(Problem::InvalidReceipt)?;
+    let outcome = service.acknowledge(receipt).await?;
+    let (label, response) = match outcome {
+        AckOutcome::Removed => ("removed", Ok(StatusCode::NO_CONTENT)),
+        AckOutcome::AlreadyRemoved => ("repeated", Ok(StatusCode::NO_CONTENT)),
+        AckOutcome::Unknown => ("unknown", Err(Problem::UnknownReceipt)),
+    };
+    metrics::counter!("crystal_acknowledgements_total", "outcome" => label).increment(1);
+    tracing::info!(%receipt, outcome = label, "receipt handled");
+    response
+}
+
+async fn render_metrics(State(metrics): State<Metrics>) -> Result<String, Problem> {
+    let depth = metrics.service.depth().await?;
+    record_depth(&depth, OffsetDateTime::now_utc());
+    Ok(metrics.handle.render())
+}
+
+/// Publishes the queue's size and the age of its head.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "gauges are floating point, and the limits keep both values exact"
+)]
+fn record_depth(depth: &QueueDepth, now: OffsetDateTime) {
+    let age = depth
+        .oldest
+        .map_or(0.0, |oldest| (now - oldest).as_seconds_f64().max(0.0));
+    metrics::gauge!("crystal_queue_deliveries").set(depth.deliveries as f64);
+    metrics::gauge!("crystal_queue_bytes").set(depth.bytes as f64);
+    metrics::gauge!("crystal_queue_oldest_age_seconds").set(age);
+}

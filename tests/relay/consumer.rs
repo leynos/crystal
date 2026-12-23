@@ -1,0 +1,152 @@
+//! What a consumer sees on the stream and when it acknowledges.
+
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use crystal::adapters::http::IngressLimits;
+use proptest::prelude::*;
+use rstest::rstest;
+use tokio::time::timeout;
+
+use crate::support::{AMPLE, EventReader, ReceivedEvent, Relay, TestResult, sign};
+
+const PATIENCE: Duration = Duration::from_secs(10);
+const QUIET: Duration = Duration::from_millis(100);
+
+fn relay() -> TestResult<Relay> { Relay::new(AMPLE, IngressLimits::default()) }
+
+/// Waits for an event that must arrive.
+async fn expect_event(events: &mut EventReader) -> TestResult<ReceivedEvent> {
+    let event = timeout(PATIENCE, events.next()).await??;
+    event.ok_or_else(|| "the stream ended".into())
+}
+
+fn body_of(event: &ReceivedEvent) -> TestResult<Vec<u8>> {
+    let text = event.data.get("body_base64").and_then(|body| body.as_str());
+    Ok(STANDARD.decode(text.ok_or("the body is missing")?)?)
+}
+
+#[tokio::test]
+async fn deliveries_follow_acknowledgements_in_order() {
+    let relay = relay().expect("the relay starts");
+    relay.post(b"first").await.expect("first is posted");
+    relay.post(b"second").await.expect("second is posted");
+    let mut events = relay.events().await.expect("the stream opens");
+
+    let first = expect_event(&mut events).await.expect("an event arrives");
+    assert_eq!(body_of(&first).expect("a body"), b"first", "oldest first");
+    assert!(
+        timeout(QUIET, events.next()).await.is_err(),
+        "nothing follows an unacknowledged event"
+    );
+
+    let status = relay.acknowledge(&first.id).await.expect("an answer");
+    assert_eq!(status, StatusCode::NO_CONTENT, "the receipt is accepted");
+    let second = expect_event(&mut events).await.expect("an event arrives");
+    assert_eq!(
+        body_of(&second).expect("a body"),
+        b"second",
+        "then the next"
+    );
+}
+
+#[tokio::test]
+async fn waiting_stream_receives_a_new_delivery() {
+    let relay = relay().expect("the relay starts");
+    let mut events = relay.events().await.expect("the stream opens");
+    assert!(
+        timeout(QUIET, events.next()).await.is_err(),
+        "an empty queue sends nothing"
+    );
+    relay.post(b"late").await.expect("the delivery is posted");
+    let event = expect_event(&mut events).await.expect("an event arrives");
+    assert_eq!(body_of(&event).expect("a body"), b"late", "it wakes up");
+}
+
+#[tokio::test]
+async fn reconnecting_repeats_the_same_receipt() {
+    let relay = relay().expect("the relay starts");
+    relay.post(b"body").await.expect("the delivery is posted");
+    let mut lost = relay.events().await.expect("the stream opens");
+    let before = expect_event(&mut lost).await.expect("an event arrives");
+    drop(lost);
+    let mut events = relay.events().await.expect("the stream reopens");
+    let after = expect_event(&mut events).await.expect("an event arrives");
+    assert_eq!(after, before, "the event is identical");
+}
+
+#[tokio::test]
+async fn newer_stream_ends_the_older_one() {
+    let relay = relay().expect("the relay starts");
+    let mut older = relay.events().await.expect("the stream opens");
+    let mut newer = relay.events().await.expect("a second stream opens");
+    let last = expect_event(&mut older).await.expect("an event arrives");
+    assert_eq!(last.name, "superseded", "the older stream is told why");
+    let end = older.next().await.expect("the stream is readable");
+    assert_eq!(end, None, "the older stream then ends");
+    relay.post(b"body").await.expect("the delivery is posted");
+    let event = expect_event(&mut newer).await.expect("an event arrives");
+    assert_eq!(event.name, "webhook", "the newer stream is served");
+}
+
+#[tokio::test]
+async fn stopping_ends_the_stream() {
+    let relay = relay().expect("the relay starts");
+    let mut events = relay.events().await.expect("the stream opens");
+    relay.service.stop();
+    let end = timeout(PATIENCE, events.next())
+        .await
+        .expect("the stream ends promptly");
+    assert_eq!(
+        end.expect("the stream is readable"),
+        None,
+        "no event is sent"
+    );
+}
+
+#[rstest]
+#[case::malformed("not-a-receipt", StatusCode::BAD_REQUEST)]
+#[case::unknown("7f0c2f0e-6d0b-4c1c-9a3a-0b8f2c6f4f55", StatusCode::NOT_FOUND)]
+#[tokio::test]
+async fn other_receipts_remove_nothing(#[case] receipt: &str, #[case] expected: StatusCode) {
+    let relay = relay().expect("the relay starts");
+    relay.post(b"body").await.expect("the delivery is posted");
+    let status = relay.acknowledge(receipt).await.expect("an answer");
+    assert_eq!(status, expected, "the receipt is refused");
+    let depth = relay.service.depth().await.expect("the depth is readable");
+    assert_eq!(depth.deliveries, 1, "the delivery stays");
+}
+
+#[tokio::test]
+async fn acknowledgement_can_be_repeated() {
+    let relay = relay().expect("the relay starts");
+    relay.post(b"body").await.expect("the delivery is posted");
+    let mut events = relay.events().await.expect("the stream opens");
+    let event = expect_event(&mut events).await.expect("an event arrives");
+    for attempt in 1..=2 {
+        let status = relay.acknowledge(&event.id).await.expect("an answer");
+        assert_eq!(status, StatusCode::NO_CONTENT, "attempt {attempt} succeeds");
+    }
+}
+
+/// Sends `body` through both listeners.
+async fn round_trip(body: &[u8]) -> TestResult<ReceivedEvent> {
+    let relay = relay()?;
+    relay.post(body).await?;
+    expect_event(&mut relay.events().await?).await
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    #[test]
+    fn signed_bytes_arrive_unchanged(body in prop::collection::vec(any::<u8>(), 0..4_096)) {
+        let runtime = tokio::runtime::Runtime::new().expect("the runtime starts");
+        let event = runtime.block_on(round_trip(&body)).expect("the body is relayed");
+        prop_assert_eq!(&body_of(&event).expect("a body"), &body, "the bytes match");
+        let signature = event.data.get("signature_256").and_then(|value| value.as_str());
+        let expected = sign(&body).expect("signing works");
+        prop_assert_eq!(signature, Some(expected.as_str()), "the signature still applies");
+    }
+}

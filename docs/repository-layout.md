@@ -48,11 +48,17 @@ compact and omits build output such as `target/`.
 │   └── install-build-tools.sh
 ├── src/
 
+│   ├── adapters/
+│   ├── domain/
+│   ├── config.rs
 │   ├── lib.rs
-│   └── main.rs
+│   ├── main.rs
+│   ├── queue.rs
+│   ├── server.rs
+│   └── service.rs
 
 ├── tests/
-│   └── stub.rs
+│   └── relay/
 ├── tools/
 │   └── mold/
 │       ├── SHA256SUMS
