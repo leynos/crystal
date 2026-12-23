@@ -24,7 +24,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@1123a35f1cc7810f65bfffa5ea4c8b981d6c0090
+        uses: leynos/shared-actions/.github/actions/setup-rust@ee0feb2d20504d34c59dcca5748c4ab4debca027
       - name: Install cargo-audit
         env:
           RUSTFLAGS: ""
