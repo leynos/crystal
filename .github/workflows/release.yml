@@ -98,7 +98,7 @@ jobs:
       - name: Cache cross binary
         if: matrix.builder == 'cross'
         id: cache-cross
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cargo/bin/cross
           key: cross-${{ env.CROSS_REVISION }}
@@ -114,7 +114,7 @@ jobs:
           fi
           cargo install cross --git https://github.com/cross-rs/cross --rev "${CROSS_REVISION}"
       - name: Cache cargo registry
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.cargo/registry
