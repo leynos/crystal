@@ -28,10 +28,17 @@ compact and omits build output such as `target/`.
 
 │       └── release.yml
 
+├── deploy/
+│   ├── group_vars/
+│   ├── molecule/
+│   ├── roles/
+│   ├── requirements.yml
+│   └── site.yml
 ├── docs/
 │   ├── adrs/
 │   ├── contents.md
 │   ├── crystal-design.md
+│   ├── deployment-guide.md
 │   ├── developers-guide.md
 
 │   ├── polonius.md
@@ -103,6 +110,16 @@ compact and omits build output such as `target/`.
 - `.github/workflows/release.yml`: Builds and publishes binary release
   artefacts for the application flavour, with a dry-run dispatch.
 
+- `deploy/site.yml`: Creates the relay's host on Scaleway and configures it.
+- `deploy/roles/scaleway_host/`: Creates the instance, address, network rules
+  and data volume.
+- `deploy/roles/relay_host/`: Mounts the volume, installs the relay and
+  configures Caddy.
+- `deploy/roles/*/molecule/`: Tests each role in a Rocky Linux 10 container.
+- `deploy/molecule/`: Locks the versions of Ansible, `ansible-lint` and
+  Molecule.
+- `deploy/requirements.yml`: Pins the Ansible collections.
+- `docs/deployment-guide.md`: Explains how to deploy the relay.
 - `docs/`: Holds long-lived reference documentation, guides, style rules, and
   design material.
 - `docs/adrs/`: Holds Architecture Decision Records.
@@ -131,8 +148,6 @@ compact and omits build output such as `target/`.
   by the Make targets.
 - `tests/`: Holds integration and behavioural tests that exercise public
   behaviour.
-- `tests/stub.rs`: Keeps the generated test directory valid until real tests
-  replace it.
 - `tools/mold/`: Pins the `mold` release version and the checksums the
   installer verifies.
 - `.yamllint.yml`: Extends the shared estate configuration with local ignores

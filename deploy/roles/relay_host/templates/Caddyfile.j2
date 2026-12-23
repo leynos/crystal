@@ -1,0 +1,34 @@
+# {{ ansible_managed }}
+{% if relay_host_tls_issuer == 'internal' %}
+{
+	local_certs
+	skip_install_trust
+}
+
+{% endif %}
+# GitHub. Only these two paths reach the relay.
+{{ relay_host_name }} {
+	@relay path /webhooks/github /healthz
+	handle @relay {
+		reverse_proxy 127.0.0.1:8080
+	}
+	handle {
+		respond 404
+	}
+}
+
+# The consumer. The relay trusts every request that arrives here.
+{{ relay_host_name }}:8443 {
+	tls {
+		client_auth {
+			mode require_and_verify
+			trust_pool file /etc/caddy/client-ca.pem
+			# One verifier lists every file: separate verifiers must all match.
+			verifier leaf file{% for _ in relay_host_client_certificates %} /etc/caddy/client-{{ loop.index0 }}.pem{% endfor %}
+
+		}
+	}
+	reverse_proxy 127.0.0.1:8081 {
+		flush_interval -1
+	}
+}

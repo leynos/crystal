@@ -1,0 +1,19 @@
+---
+- name: Converge
+  hosts: all
+  gather_facts: false
+
+  vars:
+    certificates: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/certificates"
+    relay_host_name: relay.test
+    relay_host_tls_issuer: internal
+    relay_host_binary: "{{ lookup('ansible.builtin.env', 'CRYSTAL_BINARY') }}"
+    relay_host_webhook_secret: molecule-secret
+    relay_host_client_ca: "{{ certificates }}/ca.pem"
+    # Two certificates are listed, as they are while one replaces the other.
+    relay_host_client_certificates:
+      - "{{ certificates }}/current.pem"
+      - "{{ certificates }}/next.pem"
+
+  roles:
+    - role: relay_host

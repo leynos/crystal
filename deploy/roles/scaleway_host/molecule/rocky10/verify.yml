@@ -1,0 +1,50 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Read what the role created
+      ansible.builtin.uri:
+        url: https://api.scaleway.com/state
+      register: scaleway_host_fake
+
+    - name: Check the instance
+      vars:
+        servers: "{{ scaleway_host_fake.json.servers | selectattr('project', 'equalto', 'p1') }}"
+      ansible.builtin.assert:
+        that:
+          - servers | length == 1
+          - servers[0].commercial_type == 'STARDUST1-S'
+          - servers[0].image == 'image-1'
+          - servers[0].state == 'running'
+          - servers[0].security_group.id == scaleway_host_fake.json.security_groups[0].id
+
+    - name: Check that only the intended ports are open
+      vars:
+        ports: "{{ scaleway_host_fake.json.rules | map(attribute='dest_port_from') }}"
+        sources: "{{ scaleway_host_fake.json.rules | map(attribute='ip_range') }}"
+        open: "{{ ports | zip(sources) | map('join', ' from ') | sort }}"
+      ansible.builtin.assert:
+        that:
+          - scaleway_host_fake.json.security_groups | length == 1
+          - scaleway_host_fake.json.security_groups[0].inbound_default_policy == 'drop'
+          - scaleway_host_fake.json.security_groups[0].stateful
+          - open == ['22 from 203.0.113.10/32', '443 from 0.0.0.0/0', '80 from 0.0.0.0/0', '8443 from 0.0.0.0/0']
+
+    - name: Check the address and the volume
+      ansible.builtin.assert:
+        that:
+          - scaleway_host_fake.json.ips | length == 1
+          - scaleway_host_fake.json.ips[0].server.id == 'server-1'
+          - scaleway_host_fake.json.volumes | length == 1
+          - scaleway_host_fake.json.volumes[0].size == 10000000000
+          - scaleway_host_fake.json.volumes[0].references[0].product_resource_id == 'server-1'
+
+    - name: Check that the other project was left alone
+      vars:
+        untouched: {id: other, name: crystal, project: p2, tags: []}
+      ansible.builtin.assert:
+        that:
+          - scaleway_host_fake.json.servers[0] == untouched
+          - scaleway_host_fake.json.changes | map(attribute=0) | select('search', '/other/') | length == 0

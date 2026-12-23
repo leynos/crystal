@@ -1,0 +1,12 @@
+---
+# The container stands in for the controller, where the playbook runs this role.
+- name: Converge
+  hosts: all
+  gather_facts: false
+
+  vars:
+    scaleway_host_project: p1
+    scaleway_host_ssh_sources: [203.0.113.10/32]
+
+  roles:
+    - role: scaleway_host

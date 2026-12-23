@@ -19,6 +19,8 @@ The relay does not authenticate consumers. A reverse proxy must require a
 client certificate before it forwards anything to the consumer listener, so the
 relay refuses to start when either address is not a loopback address.
 
+The [deployment guide](deployment-guide.md) sets this up on a Scaleway instance.
+
 `SIGTERM` and `SIGINT` end open streams and let requests finish. The program
 exits with an error after a storage failure and must be restarted by a
 supervisor.

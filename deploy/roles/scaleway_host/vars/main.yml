@@ -1,0 +1,9 @@
+---
+# community.general names zones differently from the Scaleway API.
+scaleway_host_regions:
+  fr-par-1: par1
+  nl-ams-1: ams1
+scaleway_host_region: "{{ scaleway_host_regions[scaleway_host_zone] }}"
+scaleway_host_token: "{{ lookup('ansible.builtin.env', 'SCW_SECRET_KEY') }}"
+# 80 serves certificate issuance, 443 GitHub and 8443 the consumer.
+scaleway_host_public_ports: [80, 443, 8443]

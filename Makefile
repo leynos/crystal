@@ -1,4 +1,4 @@
-.PHONY: help all clean test test-ui build release coverage lint lint-actions lint-shell lint-yaml fmt check-fmt markdownlint spelling test-workflow-contracts nixie audit rust-audit install-build-tools check-build-tools check-rust-toolchain check-coverage-tools
+.PHONY: deploy-binary deploy-collections help lint-deploy test-deploy all clean test test-ui build release coverage lint lint-actions lint-shell lint-yaml fmt check-fmt markdownlint spelling test-workflow-contracts nixie audit rust-audit install-build-tools check-build-tools check-rust-toolchain check-coverage-tools
 
 SHELL := bash
 
@@ -87,6 +87,13 @@ TYPOS_CONFIG_BUILDER = uv tool run --python 3.14 --from \
 	typos-config-builder
 WHITAKER ?= $(or $(shell command -v whitaker 2>/dev/null),$(wildcard $(USER_WHITAKER)),whitaker)
 UV ?= uv
+# The deployment's Ansible and Molecule versions come from a lock file.
+DEPLOY_RUN = $(UV) run --locked --project $(CURDIR)/deploy/molecule --python 3.12
+DEPLOY_COLLECTIONS ?= $(CURDIR)/deploy/.collections
+DEPLOY_ENV = ANSIBLE_COLLECTIONS_PATH="$(DEPLOY_COLLECTIONS)"
+# Keeps the container names of concurrent runs on one machine apart.
+MOLECULE_INSTANCE_SUFFIX ?= $(shell id -un)-$(shell echo $$PPID)
+CRYSTAL_BINARY ?= $(or $(CARGO_TARGET_DIR),$(CURDIR)/target)/release/$(TARGET)
 # The shared CV-005 checker is pinned by one revision, so a rule fix is a pin
 # bump and the generated project never carries its own copy of the rules.
 CV005_CONTRACTS_REF ?= 38905b4b2caec5b049438e6dc3f3f6b36c04d2df
@@ -148,6 +155,22 @@ coverage: check-coverage-tools ## Generate lcov coverage with lld for llvm-tools
 		CFLAGS="$(COVERAGE_LINKER_FLAGS)" \
 		LDFLAGS="$(COVERAGE_LINKER_FLAGS)" \
 		$(CARGO) llvm-cov $(COVERAGE_NEXTEST) --lcov --output-path lcov.info $(TEST_FLAGS) $(TEST_UI_EXCLUDE)
+
+deploy-collections: ## Install the deployment's pinned Ansible collections
+	$(DEPLOY_ENV) $(DEPLOY_RUN) ansible-galaxy collection install -r deploy/requirements.yml -p "$(DEPLOY_COLLECTIONS)"
+
+lint-deploy: deploy-collections ## Lint the deployment playbook and roles
+	cd deploy && $(DEPLOY_ENV) $(DEPLOY_RUN) ansible-lint --offline --strict
+
+deploy-binary: check-rust-toolchain
+	PATH="$(BUILD_TOOLS_PATH)" $(CARGO) build --release --bin $(TARGET)
+
+test-deploy: test-deploy-scaleway_host test-deploy-relay_host ## Test the deployment roles in Podman containers
+
+test-deploy-%: deploy-collections deploy-binary
+	cd deploy/roles/$* && $(DEPLOY_ENV) CRYSTAL_BINARY="$(CRYSTAL_BINARY)" \
+		MOLECULE_INSTANCE_SUFFIX="$(MOLECULE_INSTANCE_SUFFIX)" \
+		$(DEPLOY_RUN) molecule test -s rocky10
 
 # `git ls-files -z` enumerates the YAML this project owns. The patterns end in
 # `.yml` or `.yaml`, so Copier/Jinja sources are never handed to yamllint as

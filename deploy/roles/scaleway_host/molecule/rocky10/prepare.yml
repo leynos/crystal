@@ -1,0 +1,64 @@
+---
+- name: Start the fake Scaleway API
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Install OpenSSL
+      ansible.builtin.dnf:
+        name: openssl
+        state: present
+
+    # Trusting this certificate keeps verification on in the modules.
+    - name: Create a certificate for the API's name
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - req
+          - -x509
+          - -newkey
+          - rsa:2048
+          - -nodes
+          - -days
+          - "2"
+          - -subj
+          - /CN=api.scaleway.com
+          - -addext
+          - subjectAltName=DNS:api.scaleway.com
+          - -addext
+          - keyUsage=critical,digitalSignature,keyCertSign
+          - -keyout
+          - /etc/pki/fake.key
+          - -out
+          - /etc/pki/ca-trust/source/anchors/fake.pem
+        creates: /etc/pki/fake.key
+
+    - name: Trust the certificate
+      ansible.builtin.command:
+        cmd: update-ca-trust
+      changed_when: true
+
+    - name: Install the fake API
+      ansible.builtin.copy:
+        src: fake_scaleway.py
+        dest: /usr/local/bin/fake_scaleway.py
+        mode: "0755"
+
+    - name: Start the fake API
+      ansible.builtin.command:
+        argv:
+          - systemd-run
+          - --unit=fake-scaleway
+          - /usr/bin/python3
+          - /usr/local/bin/fake_scaleway.py
+          - /etc/pki/ca-trust/source/anchors/fake.pem
+          - /etc/pki/fake.key
+      changed_when: true
+
+    - name: Wait for the fake API
+      ansible.builtin.uri:
+        url: https://api.scaleway.com/state
+      register: scaleway_host_fake
+      until: scaleway_host_fake is succeeded
+      retries: 20
+      delay: 1

@@ -126,6 +126,23 @@ Rendered CI installs `rust-analyzer` with `rustup component add rust-analyzer`
 after the toolchain is available, so editors and agents use the same pinned
 compiler as the build.
 
+### Deployment tests
+
+`make lint-deploy` runs `ansible-lint` over `deploy/`, and `make test-deploy`
+builds a release binary and tests both roles with Molecule. They need `uv` and
+rootless Podman, and are not part of `make all`. Continuous integration (CI)
+runs both in the `deploy-test` job.
+
+- `scaleway_host` runs against `fake_scaleway.py`, which keeps Scaleway's
+  resources in memory and records each change. The Ansible modules can call only
+  `api.scaleway.com`, so the container resolves that name to itself and trusts
+  the fake's certificate.
+- `relay_host` runs the real binary behind the real Caddy. `check_relay.py`
+  then acts as GitHub and as the consumer. A `tmpfs` mount stands in for the
+  volume, so formatting and mounting are not tested.
+
+For one role, run `make test-deploy-relay_host`.
+
 ### Workflow contracts
 
 `make test-workflow-contracts` runs the pinned shared CV-005 checker over the
