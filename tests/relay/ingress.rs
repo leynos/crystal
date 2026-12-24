@@ -135,6 +135,51 @@ async fn full_queue_refuses_and_stays_healthy() {
     assert_eq!(relay.service.status(), Status::Running, "it keeps running");
 }
 
+/// The smaller limit applies when one body could exceed the total.
+#[tokio::test]
+async fn body_cannot_exceed_the_memory_budget() {
+    let limits = IngressLimits {
+        body_bytes: 64,
+        concurrent_bytes: 21,
+        ..small_limits()
+    };
+    let relay = Relay::new(AMPLE, limits).expect("the relay starts");
+    let fits = relay.post(&[b'x'; 21]).await.expect("the router answers");
+    assert_eq!(fits.status(), StatusCode::ACCEPTED, "the budget is usable");
+    let response = relay.post(&[b'x'; 22]).await.expect("the router answers");
+    assert_eq!(
+        code_of(response).await.expect("a problem document"),
+        (StatusCode::PAYLOAD_TOO_LARGE, "body_too_large".to_owned()),
+        "the total is never exceeded"
+    );
+}
+
+#[tokio::test]
+async fn reports_leave_a_full_relay_unchanged() {
+    let limits = QueueLimits {
+        deliveries: 1,
+        ..AMPLE
+    };
+    let relay = Relay::new(limits, small_limits()).expect("the relay starts");
+    relay.post(BODY).await.expect("the router answers");
+    let before = relay.service.depth().await.expect("the depth is readable");
+    for (router, path, expected) in [
+        (&relay.ingress, "/healthz", StatusCode::NO_CONTENT),
+        (&relay.consumer, "/metrics", StatusCode::OK),
+    ] {
+        let request = Request::get(path).body(Body::empty());
+        let answer = router
+            .clone()
+            .oneshot(request.expect("the request is valid"))
+            .await;
+        let status = answer.expect("the router answers").status();
+        assert_eq!(status, expected, "{path} answers");
+    }
+    let after = relay.service.depth().await.expect("the depth is readable");
+    assert_eq!(after, before, "the queue is unchanged");
+    assert_eq!(relay.service.status(), Status::Running, "it keeps running");
+}
+
 #[tokio::test]
 async fn storage_failure_is_never_acknowledged() {
     let disk = PowerLossDisk::default();

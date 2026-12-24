@@ -1,7 +1,6 @@
 //! An accepted GitHub delivery and the receipt that identifies it.
 
 use bytes::Bytes;
-use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -24,8 +23,7 @@ use uuid::Uuid;
 ///     "other text is refused"
 /// );
 /// ```
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct ReceiptId(Uuid);
 
 impl ReceiptId {
@@ -36,14 +34,14 @@ impl ReceiptId {
     /// Reads a receipt from its text form.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> { Uuid::parse_str(text).ok().map(Self) }
+}
 
-    /// Returns the receipt as an integer for storage.
-    #[must_use]
-    pub const fn as_u128(self) -> u128 { self.0.as_u128() }
+impl From<Uuid> for ReceiptId {
+    fn from(value: Uuid) -> Self { Self(value) }
+}
 
-    /// Restores a receipt from its stored integer.
-    #[must_use]
-    pub const fn from_u128(value: u128) -> Self { Self(Uuid::from_u128(value)) }
+impl From<ReceiptId> for Uuid {
+    fn from(receipt: ReceiptId) -> Self { receipt.0 }
 }
 
 impl std::fmt::Display for ReceiptId {
@@ -51,7 +49,7 @@ impl std::fmt::Display for ReceiptId {
 }
 
 /// Values copied from the headers GitHub sent.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GithubMetadata {
     /// GitHub's own delivery identifier, reused when GitHub redelivers.
     pub delivery_id: String,
@@ -60,29 +58,23 @@ pub struct GithubMetadata {
     /// `X-Hub-Signature-256` exactly as received.
     pub signature_256: String,
     /// Media type of the body.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_type: Option<String>,
     /// Identifier of the webhook configuration.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hook_id: Option<String>,
     /// Identifier of the resource that owns the webhook.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installation_target_id: Option<String>,
     /// Kind of resource that owns the webhook.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installation_target_type: Option<String>,
 }
 
 /// Everything the relay records about a delivery except its body.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DeliveryMetadata {
     /// Receipt that acknowledges the delivery.
     pub receipt_id: ReceiptId,
     /// When the relay accepted the delivery.
-    #[serde(with = "time::serde::rfc3339")]
     pub received_at: OffsetDateTime,
     /// Values GitHub supplied.
-    #[serde(flatten)]
     pub github: GithubMetadata,
 }
 

@@ -13,7 +13,7 @@ use crystal::{
         redb_queue::RedbQueue,
     },
     domain::{Delivery, DeliveryMetadata, GithubMetadata, ReceiptId, WebhookSecret},
-    queue::{QueueError, QueueLimits},
+    queue::{DeliveryQueue, QueueError, QueueLimits},
     service::RelayService,
 };
 use hmac::{Hmac, KeyInit, Mac};
@@ -79,9 +79,12 @@ impl Relay {
         limits: QueueLimits,
         ingress_limits: IngressLimits,
     ) -> TestResult<Self> {
-        let queue = open(disk, limits)?;
+        Self::over(open(disk, limits)?, ingress_limits)
+    }
+
+    pub fn over(queue: impl DeliveryQueue, ingress_limits: IngressLimits) -> TestResult<Self> {
         let secret = WebhookSecret::new(SECRET)?;
-        let service = RelayService::new(queue, secret, OffsetDateTime::now_utc);
+        let service = RelayService::new(queue, secret, OffsetDateTime::now_utc, ReceiptId::random);
         let handle = PrometheusBuilder::new().build_recorder().handle();
         Ok(Self {
             ingress: ingress_router(service.clone(), ingress_limits),
@@ -156,10 +159,13 @@ pub struct EventReader {
 impl EventReader {
     /// Returns the next event, or `None` when the stream ends.
     pub async fn next(&mut self) -> TestResult<Option<ReceivedEvent>> {
-        let Some(frame) = self.body.frame().await else {
-            return Ok(None);
-        };
-        let data = frame?.into_data().map_err(|_| "unexpected trailers")?;
-        parse_event(std::str::from_utf8(&data)?).map(Some)
+        while let Some(frame) = self.body.frame().await {
+            let data = frame?.into_data().map_err(|_| "unexpected trailers")?;
+            // A comment, which keeps an idle stream open, is not an event.
+            if !data.starts_with(b":") {
+                return parse_event(std::str::from_utf8(&data)?).map(Some);
+            }
+        }
+        Ok(None)
     }
 }

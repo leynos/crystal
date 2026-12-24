@@ -1,11 +1,15 @@
 //! `Crystal` application entry point.
 
-use std::io;
+use std::{io, time::Duration};
 
 use crystal::{
-    adapters::redb_queue::RedbQueue,
+    adapters::{
+        http::{IngressLimits, consumer_router, ingress_router},
+        redb_queue::RedbQueue,
+    },
     config::Config,
-    server::{self, Listeners},
+    domain::ReceiptId,
+    server::{self, Site, Sites},
     service::RelayService,
 };
 use eyre::WrapErr;
@@ -14,6 +18,9 @@ use mockable::DefaultEnv;
 use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
+
+/// Longest wait for storage work that is still running when the relay stops.
+const STORAGE_GRACE: Duration = Duration::from_secs(5);
 
 fn main() -> eyre::Result<()> {
     tracing_subscriber::fmt()
@@ -25,7 +32,10 @@ fn main() -> eyre::Result<()> {
         .enable_all()
         .build()
         .wrap_err("cannot start the async runtime")?;
-    runtime.block_on(run(config))
+    let result = runtime.block_on(run(config));
+    // Dropping the runtime would wait without limit for a stalled commit.
+    runtime.shutdown_timeout(STORAGE_GRACE);
+    result
 }
 
 /// Opens every resource, then serves until a signal arrives.
@@ -36,21 +46,27 @@ async fn run(config: Config) -> eyre::Result<()> {
     let secret = config.read_secret()?;
     let queue = RedbQueue::open(&config.database, config.limits)
         .wrap_err_with(|| format!("cannot open {}", config.database))?;
-    let service = RelayService::new(queue, secret, OffsetDateTime::now_utc);
-    let listeners = Listeners {
-        ingress: TcpListener::bind(config.ingress_address)
-            .await
-            .wrap_err("cannot bind the ingress listener")?,
-        consumer: TcpListener::bind(config.consumer_address)
-            .await
-            .wrap_err("cannot bind the consumer listener")?,
+    let service = RelayService::new(queue, secret, OffsetDateTime::now_utc, ReceiptId::random);
+    let sites = Sites {
+        ingress: Site {
+            listener: TcpListener::bind(config.ingress_address)
+                .await
+                .wrap_err("cannot bind the ingress listener")?,
+            router: ingress_router(service.clone(), IngressLimits::default()),
+        },
+        consumer: Site {
+            listener: TcpListener::bind(config.consumer_address)
+                .await
+                .wrap_err("cannot bind the consumer listener")?,
+            router: consumer_router(service.clone(), metrics),
+        },
     };
     tracing::info!(
         ingress = %config.ingress_address,
         consumer = %config.consumer_address,
         "relay started"
     );
-    server::run(service, listeners, metrics, shutdown_signal()).await?;
+    server::run(service, sites, shutdown_signal()).await?;
     tracing::info!("relay stopped");
     Ok(())
 }

@@ -2,14 +2,11 @@
 
 use std::{future::Future, time::Duration};
 
-use metrics_exporter_prometheus::PrometheusHandle;
+use axum::Router;
 use thiserror::Error;
 use tokio::net::TcpListener;
 
-use crate::{
-    adapters::http::{IngressLimits, consumer_router, ingress_router},
-    service::{RelayService, Status},
-};
+use crate::service::{RelayService, Status};
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
@@ -24,13 +21,22 @@ pub enum ServerError {
     Storage,
 }
 
-/// The sockets that Caddy forwards to.
+/// A socket that Caddy forwards to, and the routes served on it.
 #[derive(Debug)]
-pub struct Listeners {
-    /// Receives requests from the public site.
-    pub ingress: TcpListener,
-    /// Receives requests from the site that checks client certificates.
-    pub consumer: TcpListener,
+pub struct Site {
+    /// Accepts connections from Caddy.
+    pub listener: TcpListener,
+    /// Answers their requests.
+    pub router: Router,
+}
+
+/// The relay's two sites.
+#[derive(Debug)]
+pub struct Sites {
+    /// Serves the public site.
+    pub ingress: Site,
+    /// Serves the site that checks client certificates.
+    pub consumer: Site,
 }
 
 /// Serves requests until `shutdown` completes, then drains connections.
@@ -41,20 +47,14 @@ pub struct Listeners {
 /// supervisor restarts the process and the database is reopened.
 pub async fn run(
     service: RelayService,
-    listeners: Listeners,
-    metrics: PrometheusHandle,
+    sites: Sites,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), ServerError> {
-    let ingress = axum::serve(
-        listeners.ingress,
-        ingress_router(service.clone(), IngressLimits::default()),
-    )
-    .with_graceful_shutdown(stopped(service.clone()));
-    let consumer = axum::serve(
-        listeners.consumer,
-        consumer_router(service.clone(), metrics),
-    )
-    .with_graceful_shutdown(stopped(service.clone()));
+    let serve = |site: Site| {
+        axum::serve(site.listener, site.router).with_graceful_shutdown(stopped(service.clone()))
+    };
+    let ingress = serve(sites.ingress);
+    let consumer = serve(sites.consumer);
     tokio::select! {
         result = async { tokio::try_join!(ingress, consumer) } => { result?; }
         () = stop_after(&service, shutdown) => {

@@ -105,9 +105,10 @@ redb.
   and tracks which stream is active.
 - **Ingress adapter:** Applies limits and maps outcomes to status codes.
 - **Consumer adapter:** Encodes events and acknowledgements.
-- **redb adapter:** Implements the queue port.
-- **Composition root:** Reads configuration, opens the store, and starts both
-  listeners.
+- **redb adapter:** Implements the queue port. It owns the stored layout, as the
+  consumer adapter owns the event's, so neither depends on domain field names.
+- **Composition root:** `src/main.rs` reads configuration, opens the store, and
+  builds the routes for both listeners. `src/server.rs` runs them.
 
 ### 5.1 Accepting a delivery
 
@@ -121,12 +122,14 @@ redb.
 5. Commit the record, then answer `202`. A commit that takes longer than
    4 seconds answers `503 busy`, although it may still complete.
 
-Reservations share a budget of 100 MiB. A fixed number of request slots would
-bound memory equally well, but would refuse a burst of small deliveries that
-fits in memory easily. Slow requests that declare large bodies can still occupy
-the budget for 5 seconds at a time. The relay has no defence against a
-sustained attack of that kind. A repeated `X-GitHub-Delivery` is queued again,
-because an operator may have requested the redelivery on purpose.
+Reservations share a budget of 100 MiB. A body keeps its share until its commit
+ends, even if the request was answered `503 busy` before that. A fixed number
+of request slots would bound memory equally well, but would refuse a burst of
+small deliveries that fits in memory easily. Slow requests that declare large
+bodies can still occupy the budget for 5 seconds at a time. The relay has no
+defence against a sustained attack of that kind. A repeated `X-GitHub-Delivery`
+is queued again, because an operator may have requested the redelivery on
+purpose.
 
 ### 5.2 Delivering an event
 
@@ -161,7 +164,9 @@ sends it again, so a slow consumer never sees a duplicate while connected.
 A new stream replaces the old one. Rejecting the new stream instead would lock
 the consumer out until a dead connection timed out. The replaced stream ends
 with a `superseded` event, which tells a second consumer not to reconnect and
-start a contest.
+start a contest. Opening a stream uses `GET`, although it ends the earlier
+stream, because the `EventSource` interface and other clients of server-sent
+events can send nothing else.
 
 ## 6. Storage
 
@@ -177,7 +182,10 @@ _Table 2: Database tables._
 - The head is the lowest sequence. Sequences are never reused.
 - A receipt is a random UUID stored with its record. Sequences are not exposed,
   so a rebuilt queue cannot repeat an identifier the consumer has already seen.
-- Records carry a format version, and an unknown version stops startup.
+- Records carry a format version, and an unknown version stops startup. Startup
+  checks the first and last record, not the bodies between them. No version
+  opens a queue that holds a later version's records, so versions never
+  decrease from head to tail.
 - Every commit uses `Durability::Immediate`. Quick repair is enabled, trading
   some commit speed for a short restart after a crash.
 - The page cache is limited to 64 MiB. The library default does not suit a
@@ -205,7 +213,12 @@ _Table 3: Failures and their effects._
 
 Exiting on a storage error is deliberate. After an input/output error redb
 refuses further work until the database is reopened, and a restart reopens it
-through the same recovery path as a crash.
+through the same recovery path as a crash. A failed read has the same effect,
+even one made for `/metrics`: an idle relay then restarts before GitHub's next
+delivery, not because of it.
+
+Shutdown is bounded too. Connections have 10 seconds to finish, and storage
+work has 5 more. A commit abandoned then has not been acknowledged.
 
 ## 8. Operation
 

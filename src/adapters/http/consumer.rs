@@ -51,12 +51,46 @@ pub fn router(service: RelayService, handle: PrometheusHandle) -> Router {
         )
 }
 
-/// The JSON document in a `webhook` event.
+/// The JSON document in a `webhook` event, as the `OpenAPI` description defines.
 #[derive(Serialize)]
 struct Payload<'a> {
-    #[serde(flatten)]
-    metadata: &'a DeliveryMetadata,
+    receipt_id: String,
+    #[serde(with = "time::serde::rfc3339")]
+    received_at: OffsetDateTime,
+    delivery_id: &'a str,
+    event: &'a str,
+    signature_256: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content_type: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hook_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    installation_target_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    installation_target_type: Option<&'a str>,
     body_base64: String,
+}
+
+impl<'a> From<&'a Delivery> for Payload<'a> {
+    fn from(delivery: &'a Delivery) -> Self {
+        let DeliveryMetadata {
+            receipt_id,
+            received_at,
+            github,
+        } = &delivery.metadata;
+        Self {
+            receipt_id: receipt_id.to_string(),
+            received_at: *received_at,
+            delivery_id: &github.delivery_id,
+            event: &github.event,
+            signature_256: &github.signature_256,
+            content_type: github.content_type.as_deref(),
+            hook_id: github.hook_id.as_deref(),
+            installation_target_id: github.installation_target_id.as_deref(),
+            installation_target_type: github.installation_target_type.as_deref(),
+            body_base64: STANDARD.encode(&delivery.body),
+        }
+    }
 }
 
 /// Counts a stream as active for as long as it exists.
@@ -99,13 +133,10 @@ fn encode(item: &StreamItem) -> Option<Event> {
 }
 
 fn encode_delivery(delivery: &Delivery) -> Option<Event> {
-    let payload = Payload {
-        metadata: &delivery.metadata,
-        body_base64: STANDARD.encode(&delivery.body),
-    };
+    let payload = Payload::from(delivery);
     Event::default()
         .event("webhook")
-        .id(delivery.receipt().to_string())
+        .id(&payload.receipt_id)
         .json_data(payload)
         .inspect_err(|error| tracing::error!(%error, "delivery cannot be encoded"))
         .ok()
@@ -129,7 +160,7 @@ async fn acknowledge(
 
 async fn render_metrics(State(metrics): State<Metrics>) -> Result<String, Problem> {
     let depth = metrics.service.depth().await?;
-    record_depth(&depth, OffsetDateTime::now_utc());
+    record_depth(&depth, metrics.service.now());
     Ok(metrics.handle.render())
 }
 

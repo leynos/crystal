@@ -101,14 +101,18 @@ pub struct RelayService {
     shared: Arc<Shared>,
     secret: WebhookSecret,
     now: fn() -> OffsetDateTime,
+    new_receipt: fn() -> ReceiptId,
 }
 
 impl RelayService {
-    /// Creates a service over `queue` that reads the time from `now`.
+    /// Creates a service over `queue`.
+    ///
+    /// `now` supplies the time. `new_receipt` must never repeat a receipt.
     pub fn new(
         queue: impl DeliveryQueue,
         secret: WebhookSecret,
         now: fn() -> OffsetDateTime,
+        new_receipt: fn() -> ReceiptId,
     ) -> Self {
         let (signals, _) = watch::channel(Signals {
             status: Status::Running,
@@ -123,6 +127,7 @@ impl RelayService {
             }),
             secret,
             now,
+            new_receipt,
         }
     }
 
@@ -140,7 +145,7 @@ impl RelayService {
     ) -> Result<ReceiptId, AcceptError> {
         let signature = Signature::parse(&github.signature_256)?;
         self.secret.verify(&body, &signature)?;
-        let receipt = ReceiptId::random();
+        let receipt = (self.new_receipt)();
         let metadata = DeliveryMetadata {
             receipt_id: receipt,
             received_at: (self.now)(),
@@ -162,11 +167,17 @@ impl RelayService {
             .await
     }
 
+    /// Returns the time by the relay's clock.
+    #[must_use]
+    pub fn now(&self) -> OffsetDateTime { (self.now)() }
+
     /// Reports how much is stored.
     ///
     /// # Errors
     ///
-    /// Fails when storage is unusable.
+    /// Fails when storage is unusable. That stops the relay, even though this
+    /// only reads, because a restart may repair storage before GitHub sends the
+    /// next delivery.
     pub async fn depth(&self) -> Result<QueueDepth, QueueError> {
         self.blocking(|shared| shared.queue.depth()).await
     }
@@ -253,13 +264,17 @@ impl Subscription {
         while !self.is_finished {
             // Marking the signals as seen before reading the queue means that a
             // change made during the read wakes the wait below.
-            let current = *self.signals.borrow_and_update();
-            if current.status != Status::Running {
+            let seen = *self.signals.borrow_and_update();
+            let read = self.next_delivery(seen.acknowledged).await;
+            // The relay can stop, or another stream take over, during the read.
+            let current = *self.signals.borrow();
+            if current.status != Status::Running || read.is_err() {
                 self.is_finished = true;
             } else if current.active_stream != self.stream {
                 self.is_finished = true;
+                tracing::info!("stream superseded");
                 return Some(StreamItem::Superseded);
-            } else if let Some(delivery) = self.next_delivery(current.acknowledged).await {
+            } else if let Ok(Some(delivery)) = read {
                 return Some(StreamItem::Delivery(Box::new(delivery)));
             } else if self.signals.changed().await.is_err() {
                 self.is_finished = true;
@@ -269,21 +284,22 @@ impl Subscription {
     }
 
     /// Reads the head unless it is still waiting for its acknowledgement.
-    async fn next_delivery(&mut self, acknowledged: u64) -> Option<Delivery> {
+    async fn next_delivery(&mut self, acknowledged: u64) -> Result<Option<Delivery>, QueueError> {
         let previous = self.outstanding;
         if previous.is_some_and(|sent| sent.acknowledged == acknowledged) {
-            return None;
+            return Ok(None);
         }
-        // A failure is recorded in the signals, which ends the stream.
-        let head = self.service.blocking(|shared| shared.queue.head()).await;
-        let delivery = head.ok().flatten()?;
+        let head = self.service.blocking(|shared| shared.queue.head()).await?;
+        let Some(delivery) = head else {
+            return Ok(None);
+        };
         let receipt = delivery.receipt();
         self.outstanding = Some(Outstanding {
             receipt,
             acknowledged,
         });
-        previous
+        Ok(previous
             .is_none_or(|sent| sent.receipt != receipt)
-            .then_some(delivery)
+            .then_some(delivery))
     }
 }

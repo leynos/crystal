@@ -126,6 +126,39 @@ Rendered CI installs `rust-analyzer` with `rustup component add rust-analyzer`
 after the toolchain is available, so editors and agents use the same pinned
 compiler as the build.
 
+### Relay architecture
+
+Dependencies point inwards. The domain, service and queue port must not import
+axum or redb. [The design](crystal-design.md#4-architecture) gives the reasons
+and the guarantees.
+
+| Layer            | Where                                           | Holds                                                 |
+| ---------------- | ----------------------------------------------- | ----------------------------------------------------- |
+| Domain           | `src/domain/`                                   | Deliveries, receipts and signature checks             |
+| Service          | `src/service.rs`                                | `RelayService`: accept, stream, acknowledge and stop  |
+| Queue port       | `src/queue.rs`                                  | The `DeliveryQueue` trait and its durability contract |
+| Storage adapter  | `src/adapters/redb_*.rs`                        | `RedbQueue`, and the stored layout with its version   |
+| HTTP adapters    | `src/adapters/http/`                            | One router for GitHub and one for the consumer        |
+| Composition root | `src/main.rs`, `src/config.rs`, `src/server.rs` | Settings, wiring and shutdown                         |
+
+A change to the stored layout in `redb_record.rs` needs a new record version,
+because existing queues must stay readable.
+
+### Relay tests
+
+The tests in `tests/relay/` use only public interfaces.
+
+- `support.rs` builds a `Relay`, which is both routers over one service, and
+  sends signed deliveries. Start here for a new HTTP test.
+- `power_loss.rs` provides `PowerLossDisk`, a redb backend that can fail after a
+  number of operations and drop any subset of unsynced writes. Pass one to
+  `Relay::on_disk` or `open` to test a storage failure.
+- `queue_model.rs` compares the queue with an in-memory list over random steps.
+  A new queue operation needs a `Step` there.
+- `stalled.rs` holds storage operations back with a `Gate`, for behaviour that
+  depends on a request ending before its commit.
+- `binary.rs` starts the built program.
+
 ### Deployment tests
 
 `make lint-deploy` runs `ansible-lint` over `deploy/`, and `make test-deploy`
@@ -139,7 +172,7 @@ runs both in the `deploy-test` job.
   the fake's certificate.
 - `relay_host` runs the real binary behind the real Caddy. `check_relay.py`
   then acts as GitHub and as the consumer. A `tmpfs` mount stands in for the
-  volume, so formatting and mounting are not tested.
+  volume, so mounting is not tested. Formatting is tested on a sparse file.
 
 For one role, run `make test-deploy-relay_host`.
 

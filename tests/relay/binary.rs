@@ -42,6 +42,10 @@ async fn start(directory: &TempDir, client: &Client) -> TestResult<Process> {
         .env("CRYSTAL_CONSUMER_ADDRESS", &consumer)
         .env("CRYSTAL_DATABASE", directory.path().join("queue.redb"))
         .env("CRYSTAL_WEBHOOK_SECRET_FILE", secret_path)
+        // Clearing everything would also lose the coverage tool's settings.
+        .env_remove("CRYSTAL_MAX_DELIVERIES")
+        .env_remove("CRYSTAL_MAX_BYTES")
+        .env_remove("RUST_LOG")
         .spawn()?;
     let process = Process {
         child,

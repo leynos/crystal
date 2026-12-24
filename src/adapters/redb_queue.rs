@@ -3,7 +3,6 @@
 //! redb supplies synced commits and crash recovery. This module adds only the
 //! order of deliveries and the rules for receipts.
 
-use bytes::Bytes;
 use camino::Utf8Path;
 use redb::{
     Builder,
@@ -16,14 +15,13 @@ use redb::{
     TableDefinition,
     WriteTransaction,
 };
+use uuid::Uuid;
 
+use super::redb_record::{Record, VERSION, decode, decode_metadata, encode_metadata};
 use crate::{
-    domain::{Delivery, DeliveryMetadata, ReceiptId},
+    domain::{Delivery, ReceiptId},
     queue::{AckOutcome, DeliveryQueue, QueueDepth, QueueError, QueueLimits},
 };
-
-/// Format version, JSON metadata and body.
-type Record = (u8, &'static [u8], &'static [u8]);
 
 const DELIVERIES: TableDefinition<u64, Record> = TableDefinition::new("deliveries");
 const STATE: TableDefinition<&str, u128> = TableDefinition::new("state");
@@ -32,7 +30,6 @@ const NEXT_SEQUENCE: &str = "next_sequence";
 const PENDING_BYTES: &str = "pending_bytes";
 const LAST_ACKNOWLEDGED: &str = "last_acknowledged";
 
-const RECORD_VERSION: u8 = 1;
 const CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 /// A [`DeliveryQueue`] stored in one redb database.
@@ -47,7 +44,7 @@ impl RedbQueue {
     ///
     /// # Errors
     ///
-    /// Fails when the file cannot be opened or its head cannot be read.
+    /// Fails when the file cannot be opened or it holds records of another version.
     pub fn open(path: &Utf8Path, limits: QueueLimits) -> Result<Self, QueueError> {
         let database = builder().create(path.as_std_path()).map_err(storage)?;
         Self::prepare(database, limits)
@@ -66,15 +63,32 @@ impl RedbQueue {
         Self::prepare(database, limits)
     }
 
-    /// Creates missing tables and rejects a head this version cannot read.
+    /// Creates missing tables and rejects records this version cannot read.
     fn prepare(database: Database, limits: QueueLimits) -> Result<Self, QueueError> {
         let queue = Self { database, limits };
         let transaction = queue.begin_write()?;
         transaction.open_table(DELIVERIES).map_err(storage)?;
         transaction.open_table(STATE).map_err(storage)?;
         transaction.commit().map_err(storage)?;
-        queue.head()?;
+        queue.check_versions()?;
         Ok(queue)
+    }
+
+    /// Rejects a database that a later version has written to.
+    ///
+    /// Only the ends are read, because the bodies between them can total
+    /// gigabytes. That is enough: a version never opens a queue holding a later
+    /// version's records, so versions never decrease from head to tail.
+    fn check_versions(&self) -> Result<(), QueueError> {
+        let transaction = self.database.begin_read().map_err(storage)?;
+        let deliveries = transaction.open_table(DELIVERIES).map_err(storage)?;
+        let ends = [deliveries.first(), deliveries.last()];
+        for end in ends {
+            if let Some((_, record)) = end.map_err(storage)? {
+                decode_metadata(record.value())?;
+            }
+        }
+        Ok(())
     }
 
     /// Starts a synced transaction that recovers quickly after a crash.
@@ -96,7 +110,7 @@ impl RedbQueue {
 
 impl DeliveryQueue for RedbQueue {
     fn enqueue(&self, delivery: &Delivery) -> Result<(), QueueError> {
-        let metadata = serde_json::to_vec(&delivery.metadata).map_err(storage)?;
+        let metadata = encode_metadata(&delivery.metadata)?;
         let size = metadata.len().saturating_add(delivery.body.len());
         let transaction = self.begin_write()?;
         {
@@ -106,7 +120,7 @@ impl DeliveryQueue for RedbQueue {
             let total = self.admit(stored, read_state(&state, PENDING_BYTES)?, size)?;
             let sequence = u64::try_from(read_state(&state, NEXT_SEQUENCE)?)
                 .map_err(|_| QueueError::Corrupt("sequence out of range"))?;
-            let record = (RECORD_VERSION, metadata.as_slice(), delivery.body.as_ref());
+            let record = (VERSION, metadata.as_slice(), delivery.body.as_ref());
             deliveries.insert(sequence, record).map_err(storage)?;
             write_state(&mut state, NEXT_SEQUENCE, u128::from(sequence) + 1)?;
             write_state(&mut state, PENDING_BYTES, total)?;
@@ -131,7 +145,7 @@ impl DeliveryQueue for RedbQueue {
                     deliveries.remove(head.sequence).map_err(storage)?;
                     let pending = read_state(&state, PENDING_BYTES)?.saturating_sub(head.size);
                     write_state(&mut state, PENDING_BYTES, pending)?;
-                    write_state(&mut state, LAST_ACKNOWLEDGED, receipt.as_u128())?;
+                    write_state(&mut state, LAST_ACKNOWLEDGED, stored_receipt(receipt))?;
                     AckOutcome::Removed
                 }
                 None => outcome_for_other(&state, receipt)?,
@@ -179,6 +193,9 @@ fn storage(error: impl std::error::Error + Send + Sync + 'static) -> QueueError 
     QueueError::Storage(Box::new(error))
 }
 
+/// Returns the form in which the last acknowledged receipt is stored.
+fn stored_receipt(receipt: ReceiptId) -> u128 { Uuid::from(receipt).as_u128() }
+
 /// Finds the head, provided that `receipt` identifies it.
 fn head_if(
     deliveries: &impl ReadableTable<u64, Record>,
@@ -201,7 +218,7 @@ fn outcome_for_other(
     receipt: ReceiptId,
 ) -> Result<AckOutcome, QueueError> {
     let last = state.get(LAST_ACKNOWLEDGED).map_err(storage)?;
-    let is_repeat = last.is_some_and(|value| value.value() == receipt.as_u128());
+    let is_repeat = last.is_some_and(|value| value.value() == stored_receipt(receipt));
     Ok(if is_repeat {
         AckOutcome::AlreadyRemoved
     } else {
@@ -225,18 +242,4 @@ fn write_state(
 ) -> Result<(), QueueError> {
     state.insert(name, value).map_err(storage)?;
     Ok(())
-}
-
-fn decode(record: (u8, &[u8], &[u8])) -> Result<Delivery, QueueError> {
-    Ok(Delivery {
-        metadata: decode_metadata(record)?,
-        body: Bytes::copy_from_slice(record.2),
-    })
-}
-
-fn decode_metadata(record: (u8, &[u8], &[u8])) -> Result<DeliveryMetadata, QueueError> {
-    if record.0 != RECORD_VERSION {
-        return Err(QueueError::Corrupt("unsupported record version"));
-    }
-    serde_json::from_slice(record.1).map_err(|_| QueueError::Corrupt("unreadable metadata"))
 }

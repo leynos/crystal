@@ -78,7 +78,10 @@ fn secret_file_is_checked(#[case] contents: &[u8], #[case] is_usable: bool) {
 
 #[test]
 fn missing_secret_file_is_an_error() {
-    let config = Config::from_env(&environment(("UNUSED", ""))).expect("defaults are valid");
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let mut config = Config::from_env(&environment(("UNUSED", ""))).expect("defaults are valid");
+    let missing = directory.path().join("missing");
+    config.secret_file = missing.to_str().expect("a UTF-8 path").into();
     let error = config.read_secret().expect_err("there is no such file");
     assert!(
         matches!(error, ConfigError::UnreadableSecret(_)),

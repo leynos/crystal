@@ -11,7 +11,10 @@ use axum::{
 };
 use bytes::Bytes;
 use http_body_util::{BodyExt, LengthLimitError, Limited};
-use tokio::{sync::Semaphore, time::timeout};
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore},
+    time::timeout,
+};
 
 use super::problem::Problem;
 use crate::{
@@ -19,16 +22,15 @@ use crate::{
     service::{RelayService, Status},
 };
 
-const BUDGET_UNIT: u64 = 1024;
-
 /// Bounds on the work one delivery can cause.
 ///
 /// The defaults leave time to answer within GitHub's ten seconds.
 #[derive(Clone, Copy, Debug)]
 pub struct IngressLimits {
-    /// Largest accepted body, in bytes.
+    /// Largest accepted body, in bytes. `concurrent_bytes` also limits it.
     pub body_bytes: u32,
-    /// Largest total of bodies being received at once, in bytes.
+    /// Largest total of bodies held in memory at once, in bytes. A body counts
+    /// until its commit ends, even after the request has been answered.
     pub concurrent_bytes: u32,
     /// Longest wait for a body, including the wait for memory.
     pub body_timeout: Duration,
@@ -56,14 +58,7 @@ struct Ingress {
 
 /// Builds the routes for the public listener.
 pub fn router(service: RelayService, limits: IngressLimits) -> Router {
-    let budget = Arc::new(Semaphore::new(budget_units(
-        limits.concurrent_bytes.max(limits.body_bytes),
-    ) as usize));
-    let ingress = Ingress {
-        service: service.clone(),
-        limits,
-        budget,
-    };
+    let ingress = Ingress::new(service.clone(), limits);
     Router::new()
         .route("/webhooks/github", post(receive))
         .with_state(ingress)
@@ -96,34 +91,37 @@ async fn receive(State(ingress): State<Ingress>, request: Request) -> Result<Sta
 }
 
 impl Ingress {
+    fn new(service: RelayService, limits: IngressLimits) -> Self {
+        let capacity = limits.concurrent_bytes as usize;
+        Self {
+            service,
+            // A larger body could never obtain enough of the budget.
+            limits: IngressLimits {
+                body_bytes: limits.body_bytes.min(limits.concurrent_bytes),
+                ..limits
+            },
+            budget: Arc::new(Semaphore::new(capacity.min(Semaphore::MAX_PERMITS))),
+        }
+    }
+
     async fn accept(&self, request: Request) -> Result<(), Problem> {
         let (parts, body) = request.into_parts();
         let github = github_metadata(&parts.headers)?;
-        let reserved = self.reservation(&parts.headers)?;
-        let receive_body = async {
-            let permit = Arc::clone(&self.budget)
-                .acquire_many_owned(reserved)
-                .await
-                .map_err(|_| Problem::Busy)?;
-            let bytes = read_body(body, self.limits.body_bytes).await?;
-            Ok::<_, Problem>((permit, bytes))
-        };
-        let (_permit, bytes) = timeout(self.limits.body_timeout, receive_body)
+        let length = self.reserved_length(&parts.headers)?;
+        let bytes = timeout(self.limits.body_timeout, self.charged_body(body, length))
             .await
             .map_err(|_| Problem::BodyTimeout)??;
         let event = github.event.clone();
-        let receipt = timeout(
-            self.limits.commit_timeout,
-            self.service.accept(github, bytes),
-        )
-        .await
-        .map_err(|_| Problem::Busy)??;
+        let commit = self.service.accept(github, bytes);
+        let receipt = timeout(self.limits.commit_timeout, commit)
+            .await
+            .map_err(|_| Problem::Busy)??;
         tracing::info!(%receipt, %event, "delivery accepted");
         Ok(())
     }
 
-    /// Returns the share of the memory budget that this body needs.
-    fn reservation(&self, headers: &HeaderMap) -> Result<u32, Problem> {
+    /// Returns how much of the memory budget to reserve for this body.
+    fn reserved_length(&self, headers: &HeaderMap) -> Result<u32, Problem> {
         let declared = headers
             .get(header::CONTENT_LENGTH)
             .and_then(|value| value.to_str().ok())
@@ -132,14 +130,34 @@ impl Ingress {
         u32::try_from(declared)
             .ok()
             .filter(|length| *length <= self.limits.body_bytes)
-            .map(budget_units)
             .ok_or(Problem::BodyTooLarge)
+    }
+
+    /// Reads a body that holds its share of the budget until it is freed.
+    async fn charged_body(&self, body: Body, length: u32) -> Result<Bytes, Problem> {
+        let permit = Arc::clone(&self.budget)
+            .acquire_many_owned(length)
+            .await
+            .map_err(|_| Problem::Busy)?;
+        let bytes = read_body(body, self.limits.body_bytes).await?;
+        Ok(Bytes::from_owner(ChargedBody {
+            bytes,
+            _permit: permit,
+        }))
     }
 }
 
-/// Converts bytes to budget units, charging something for an empty body.
-fn budget_units(bytes: u32) -> u32 {
-    u32::try_from(u64::from(bytes).max(1).div_ceil(BUDGET_UNIT)).unwrap_or(u32::MAX)
+/// A body and its share of the memory budget.
+///
+/// A commit can outlive the request that started it, so the budget follows the
+/// memory and not the request.
+struct ChargedBody {
+    bytes: Bytes,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl AsRef<[u8]> for ChargedBody {
+    fn as_ref(&self) -> &[u8] { &self.bytes }
 }
 
 async fn read_body(body: Body, limit: u32) -> Result<Bytes, Problem> {

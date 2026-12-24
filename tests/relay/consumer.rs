@@ -2,14 +2,16 @@
 
 use std::time::Duration;
 
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use crystal::adapters::http::IngressLimits;
 use proptest::prelude::*;
 use rstest::rstest;
+use serde_json::json;
 use tokio::time::timeout;
+use tower::ServiceExt;
 
-use crate::support::{AMPLE, EventReader, ReceivedEvent, Relay, TestResult, sign};
+use crate::support::{AMPLE, EventReader, ReceivedEvent, Relay, TestResult, sign, signed_request};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 const QUIET: Duration = Duration::from_millis(100);
@@ -128,6 +130,54 @@ async fn acknowledgement_can_be_repeated() {
         let status = relay.acknowledge(&event.id).await.expect("an answer");
         assert_eq!(status, StatusCode::NO_CONTENT, "attempt {attempt} succeeds");
     }
+}
+
+#[tokio::test]
+async fn event_carries_the_headers_that_github_sent() {
+    let relay = relay().expect("the relay starts");
+    let mut request = signed_request(b"{}").expect("the request is valid");
+    for (name, value) in [
+        ("x-github-hook-id", "1"),
+        ("x-github-hook-installation-target-id", "2"),
+        ("x-github-hook-installation-target-type", "integration"),
+    ] {
+        request
+            .headers_mut()
+            .insert(name, HeaderValue::from_static(value));
+    }
+    let answer = relay.ingress.clone().oneshot(request).await;
+    assert_eq!(
+        answer.expect("the router answers").status(),
+        StatusCode::ACCEPTED,
+        "the delivery is accepted"
+    );
+    let mut events = relay.events().await.expect("the stream opens");
+    let mut event = expect_event(&mut events).await.expect("an event arrives");
+    let fields = event.data.as_object_mut().expect("the data is an object");
+    let receipt = fields.remove("receipt_id");
+    assert_eq!(
+        receipt.as_ref().and_then(|value| value.as_str()),
+        Some(event.id.as_str()),
+        "the receipt is also the event's identifier"
+    );
+    assert!(
+        fields.remove("received_at").is_some(),
+        "the time of acceptance is included"
+    );
+    assert_eq!(
+        event.data,
+        json!({
+            "delivery_id": "guid",
+            "event": "push",
+            "signature_256": sign(b"{}").expect("signing works"),
+            "content_type": "application/json",
+            "hook_id": "1",
+            "installation_target_id": "2",
+            "installation_target_type": "integration",
+            "body_base64": "e30=",
+        }),
+        "the remaining fields are as documented"
+    );
 }
 
 /// Sends `body` through both listeners.
