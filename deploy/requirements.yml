@@ -8,4 +8,4 @@ collections:
     version: 1.20.1
   - name: https://github.com/leynos/df12-ansible.git#/ansible/ansible_collections/df12/scaleway
     type: git
-    version: 0a5ba45b9224f6aa00e7bab550f077592540b5b2
+    version: 1b4610081c41b501e158dcba1e7a1d68538a99b2
