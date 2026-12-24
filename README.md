@@ -11,10 +11,10 @@ ______________________________________________________________________
 ## Why Crystal?
 
 - **Your client can be away**: GitHub does not redeliver failed webhooks by
-  itself. Crystal answers only once a delivery is safely on disk, and keeps it
-  until your client confirms it. The queue holds 10,000 deliveries or 2 GiB by
-  default. Once it is full, new deliveries are refused, and you must redeliver
-  them from GitHub.
+  itself. Crystal reports success to GitHub only once a delivery is safely on
+  disk, and keeps it until your client confirms it. The queue holds 10,000
+  deliveries or 2 GiB by default. Once it is full, new deliveries are refused,
+  and you must redeliver them from GitHub.
 - **You can check the original**: Your client receives the exact bytes that
   GitHub signed, with the signature.
 - **The public host holds little**: It knows the webhook secret and which

@@ -27,13 +27,14 @@ Ubuntu 24.04 when in doubt.
 
 The following commands create a webhook secret, a certificate authority and one
 consumer certificate. The relay's host receives only `webhook-secret`,
-`client-ca.pem` and `consumer.pem`. Keep `client-ca.key` offline, and move
-`consumer.key` to the consumer.
+`client-ca.pem` and `consumer.pem`. Keep `client-ca.key` offline.
 
 ```sh
+(
+set -eu
 umask 077
 mkdir -p deploy/secrets
-pushd deploy/secrets
+cd deploy/secrets
 openssl rand -hex 32 | tr -d '\n' > webhook-secret
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
   -days 3650 -subj '/CN=Relay client authority' \
@@ -44,8 +45,10 @@ openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
 printf 'extendedKeyUsage=clientAuth\n' > consumer.ext
 openssl x509 -req -in consumer.csr -CA client-ca.pem -CAkey client-ca.key \
   -CAcreateserial -days 365 -extfile consumer.ext -out consumer.pem
-popd
+)
 ```
+
+The parentheses keep the change of directory from affecting later commands.
 
 ## Run the playbook
 
@@ -73,6 +76,9 @@ with the relay's DNS name:
 curl --cert secrets/consumer.pem --key secrets/consumer.key \
   https://relay.example.com:8443/metrics
 ```
+
+Then move `secrets/consumer.key` to the consumer. The controller does not need
+it again.
 
 ## Later changes
 
