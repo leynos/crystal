@@ -40,34 +40,13 @@
     argv: [dd, if=/dev/zero, of=/root/volume, bs=512, count=1, conv=notrunc]
   changed_when: true
 
-- name: Record the damaged volume
-  ansible.builtin.stat:
-    path: /root/volume
-    checksum_algorithm: sha256
-  register: relay_host_damaged
+- name: Create a volume whose only data is at its end
+  ansible.builtin.shell:
+    cmd: truncate --size=400M /root/late-data && printf data >> /root/late-data
+    creates: /root/late-data
 
-- name: Offer the damaged volume to the role
-  block:
-    - name: Run the tasks on the damaged volume
-      ansible.builtin.include_role:
-        name: relay_host
-        tasks_from: format
-      vars:
-        relay_host_device: /root/volume
-  rescue:
-    - name: Record the refusal
-      ansible.builtin.set_fact:
-        relay_host_refusal: "{{ ansible_failed_result.msg }}"
-
-- name: Read the damaged volume again
-  ansible.builtin.stat:
-    path: /root/volume
-    checksum_algorithm: sha256
-  register: relay_host_after_refusal
-
-- name: Check that the damaged volume was refused and left alone
-  ansible.builtin.assert:
-    that:
-      - "'holds data but no recognizable file system' in relay_host_refusal | default('')"
-      - relay_host_after_refusal.stat.checksum == relay_host_damaged.stat.checksum
-    quiet: true
+- name: Check that the role refuses to format either
+  ansible.builtin.include_tasks: verify-refusal.yml
+  loop: [/root/volume, /root/late-data]
+  loop_control:
+    loop_var: relay_host_refused_volume

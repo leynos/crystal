@@ -110,13 +110,18 @@ def answer(connection: Connection, *request: Any) -> Status:
     Returns
     -------
     Status
-        The response's status, or ``"refused"`` if TLS failed or the server
-        closed the connection.
+        The response's status, or ``"refused"`` for any `ssl.SSLError` or
+        `ConnectionError`. Those cover a failed handshake and a connection that
+        was refused, reset or closed without a response.
 
     Raises
     ------
     TimeoutError
         If the server stalls, which is not a refusal.
+    http.client.HTTPException
+        If the response is not valid HTTP, for example `BadStatusLine`.
+    OSError
+        If the connection fails in any other way.
     """
     try:
         connection.request(*request)

@@ -94,9 +94,10 @@ Running the playbook again applies changed settings and changes nothing else.
 
 - The playbook never deletes, detaches, resizes or reformats a volume, and it
   refuses a volume that belongs to another instance.
-- It formats a volume only if no file system is found and the first 64 MiB are
-  zeros. A volume with a damaged file system therefore stops the playbook and
-  can still be recovered.
+- It formats a volume only if every byte is zero, which it checks once, before
+  the first use. A volume with a damaged file system therefore stops the
+  playbook and can still be recovered. So does a volume whose formatting was
+  interrupted; format that one by hand.
 - It refuses an existing security group that accepts inbound traffic by default.
 - It refuses an instance name that is part of another instance's name in the
   project, because the Scaleway module cannot tell them apart.

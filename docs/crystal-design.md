@@ -165,8 +165,7 @@ A new stream replaces the old one. Rejecting the new stream instead would lock
 the consumer out until a dead connection timed out. The replaced stream ends
 with a `superseded` event, which tells a second consumer not to reconnect and
 start a contest. Opening a stream uses `GET`, although it ends the earlier
-stream, because the `EventSource` interface and other clients of server-sent
-events can send nothing else.
+stream, because the standard `EventSource` interface can send nothing else.
 
 ## 6. Storage
 

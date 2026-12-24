@@ -7,6 +7,7 @@ mod durability;
 mod ingress;
 mod power_loss;
 mod queue_model;
+mod read_failure;
 mod stalled;
 mod stored_format;
 mod support;

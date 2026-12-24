@@ -19,20 +19,22 @@
     quiet: true
 
 # A damaged file system is not recognized either, and formatting would destroy
-# what is left of it. A new volume reads as zeros.
-- name: Format a new volume
+# what is left of it. A volume that is all zeros has nothing to lose.
+- name: Format a blank volume
   when: relay_host_signature.rc == 2
   block:
-    - name: Compare the start of the volume with zeros
+    - name: Compare the whole volume with zeros
       ansible.builtin.command:
-        argv: [cmp, --bytes=67108864, "{{ relay_host_device }}", /dev/zero]
+        argv: [cmp, "{{ relay_host_device }}", /dev/zero]
       register: relay_host_blank
       changed_when: false
-      failed_when: relay_host_blank.rc not in [0, 1]
+      # The volume ends before /dev/zero does, so even a match returns 1. Only a
+      # difference is reported on standard output.
+      failed_when: relay_host_blank.rc != 1
 
     - name: Refuse a volume that holds unrecognized data
       ansible.builtin.assert:
-        that: relay_host_blank.rc == 0
+        that: relay_host_blank.stdout | length == 0
         fail_msg: >-
           {{ relay_host_device }} holds data but no recognizable file system.
           Recover the data, or format the volume by hand if it holds none.
