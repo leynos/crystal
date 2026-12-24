@@ -1,0 +1,73 @@
+---
+- name: Create a blank volume
+  ansible.builtin.command:
+    argv: [truncate, --size=400M, /root/volume]
+    creates: /root/volume
+
+- name: Format the blank volume
+  ansible.builtin.include_role:
+    name: relay_host
+    tasks_from: format
+  vars:
+    relay_host_device: /root/volume
+
+- name: Read the new file system's identifier
+  ansible.builtin.command:
+    argv: [blkid, --probe, --match-tag, UUID, --output, value, /root/volume]
+  changed_when: false
+  register: relay_host_first_format
+
+- name: Run the same tasks again
+  ansible.builtin.include_role:
+    name: relay_host
+    tasks_from: format
+  vars:
+    relay_host_device: /root/volume
+
+- name: Read the identifier again
+  ansible.builtin.command:
+    argv: [blkid, --probe, --match-tag, UUID, --output, value, /root/volume]
+  changed_when: false
+  register: relay_host_second_format
+
+- name: Check that the file system was kept
+  ansible.builtin.assert:
+    that: relay_host_first_format.stdout == relay_host_second_format.stdout
+    quiet: true
+
+- name: Damage the file system's signature
+  ansible.builtin.command:
+    argv: [dd, if=/dev/zero, of=/root/volume, bs=512, count=1, conv=notrunc]
+  changed_when: true
+
+- name: Record the damaged volume
+  ansible.builtin.stat:
+    path: /root/volume
+    checksum_algorithm: sha256
+  register: relay_host_damaged
+
+- name: Offer the damaged volume to the role
+  block:
+    - name: Run the tasks on the damaged volume
+      ansible.builtin.include_role:
+        name: relay_host
+        tasks_from: format
+      vars:
+        relay_host_device: /root/volume
+  rescue:
+    - name: Record the refusal
+      ansible.builtin.set_fact:
+        relay_host_refusal: "{{ ansible_failed_result.msg }}"
+
+- name: Read the damaged volume again
+  ansible.builtin.stat:
+    path: /root/volume
+    checksum_algorithm: sha256
+  register: relay_host_after_refusal
+
+- name: Check that the damaged volume was refused and left alone
+  ansible.builtin.assert:
+    that:
+      - "'holds data but no recognizable file system' in relay_host_refusal | default('')"
+      - relay_host_after_refusal.stat.checksum == relay_host_damaged.stat.checksum
+    quiet: true

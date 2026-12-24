@@ -48,3 +48,33 @@
         that:
           - scaleway_host_fake.json.servers[0] == untouched
           - scaleway_host_fake.json.changes | map(attribute=0) | select('search', '/other/') | length == 0
+
+    - name: Create a security group that admits everything
+      ansible.builtin.uri:
+        url: https://api.scaleway.com/instance/v1/zones/fr-par-1/security_groups
+        method: POST
+        headers:
+          X-Auth-Token: fake-secret
+        body_format: json
+        body: {name: open, project: p1, inbound_default_policy: accept}
+        status_code: 201
+
+    - name: Offer that group to the role
+      block:
+        - name: Provide the network rules with the open group
+          ansible.builtin.include_role:
+            name: scaleway_host
+            tasks_from: network
+          vars:
+            scaleway_host_name: open
+            scaleway_host_project: p1
+            scaleway_host_ssh_sources: [203.0.113.10/32]
+      rescue:
+        - name: Record the refusal
+          ansible.builtin.set_fact:
+            scaleway_host_refusal: "{{ ansible_failed_result.msg }}"
+
+    - name: Check that the open group was refused
+      ansible.builtin.assert:
+        that: "'accepts inbound traffic by default' in scaleway_host_refusal | default('')"
+        quiet: true

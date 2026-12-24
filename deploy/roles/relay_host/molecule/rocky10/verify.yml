@@ -34,6 +34,10 @@
         that: "'molecule-secret' not in relay_host_exposed.stdout"
         quiet: true
 
+    # A sparse file stands in for the volume, which a container cannot attach.
+    - name: Check how volumes are formatted
+      ansible.builtin.include_tasks: tasks/verify-format.yml
+
     - name: Stop the relay
       ansible.builtin.systemd_service:
         name: crystal.service

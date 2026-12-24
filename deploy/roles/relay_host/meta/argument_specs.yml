@@ -35,8 +35,8 @@ argument_specs:
         required: true
       relay_host_device:
         description:
-          - The data volume's device. It is formatted as XFS if it holds no file
-            system. When empty, O(relay_host_data) must already be a mount.
+          - The data volume's device. It is formatted as XFS if it is blank, and
+            refused if it holds anything but XFS. When empty, O(relay_host_data) must already be a mount.
         type: path
         default: ""
       relay_host_data:

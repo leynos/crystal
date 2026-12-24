@@ -1,0 +1,45 @@
+---
+- name: Install the file system tools
+  ansible.builtin.dnf:
+    name: [diffutils, util-linux, xfsprogs]
+    state: present
+
+- name: Look for a file system on the volume
+  ansible.builtin.command:
+    argv: [blkid, --probe, --match-tag, TYPE, --output, value, "{{ relay_host_device }}"]
+  register: relay_host_signature
+  changed_when: false
+  # 2 means that nothing was recognized. Other codes mean that the probe failed.
+  failed_when: relay_host_signature.rc not in [0, 2]
+
+- name: Refuse a volume with another file system
+  ansible.builtin.assert:
+    that: relay_host_signature.rc == 2 or relay_host_signature.stdout == 'xfs'
+    fail_msg: "{{ relay_host_device }} holds {{ relay_host_signature.stdout }}, not XFS."
+    quiet: true
+
+# A damaged file system is not recognized either, and formatting would destroy
+# what is left of it. A new volume reads as zeros.
+- name: Format a new volume
+  when: relay_host_signature.rc == 2
+  block:
+    - name: Compare the start of the volume with zeros
+      ansible.builtin.command:
+        argv: [cmp, --bytes=67108864, "{{ relay_host_device }}", /dev/zero]
+      register: relay_host_blank
+      changed_when: false
+      failed_when: relay_host_blank.rc not in [0, 1]
+
+    - name: Refuse a volume that holds unrecognized data
+      ansible.builtin.assert:
+        that: relay_host_blank.rc == 0
+        fail_msg: >-
+          {{ relay_host_device }} holds data but no recognizable file system.
+          Recover the data, or format the volume by hand if it holds none.
+        quiet: true
+
+    - name: Create the file system
+      community.general.filesystem:
+        dev: "{{ relay_host_device }}"
+        fstype: xfs
+        force: false

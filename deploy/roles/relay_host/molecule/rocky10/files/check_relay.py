@@ -10,23 +10,44 @@ import socket
 import ssl
 import subprocess
 import time
+from typing import Any, Literal
 
 CERTIFICATES = pathlib.Path("/root/certificates")
 SERVER_CA = "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt"
 BODY = b'{"action":"completed"}'
 
+type Status = int | Literal["refused"]
+
 
 class Connection(http.client.HTTPSConnection):
     """Reach the relay's name without DNS."""
 
-    def connect(self):
+    def connect(self) -> None:
         """Connect to this host while checking the certificate's name."""
         raw = socket.create_connection(("127.0.0.1", self.port), 10)
         self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
 
 
-def connect(port, certificate=None):
-    """Open a verified connection, with an optional client certificate."""
+def connect(port: int, certificate: str | None = None) -> Connection:
+    """Prepare a verified connection.
+
+    Parameters
+    ----------
+    port
+        The port on this host.
+    certificate
+        The name of the client certificate to present, if any.
+
+    Returns
+    -------
+    Connection
+        A connection that opens when it is first used.
+
+    Raises
+    ------
+    FileNotFoundError
+        If Caddy has not created its certificate authority yet.
+    """
     context = ssl.create_default_context(cafile=SERVER_CA)
     if certificate:
         path = CERTIFICATES / certificate
@@ -34,18 +55,69 @@ def connect(port, certificate=None):
     return Connection("relay.test", port, context=context, timeout=10)
 
 
-def status(port, method, path, certificate=None):
-    """Return the status of a request without a body."""
+def status(
+    port: int, method: str, path: str, certificate: str | None = None
+) -> Status:
+    """Send a request without a body.
+
+    Parameters
+    ----------
+    port
+        The port on this host.
+    method
+        The HTTP method.
+    path
+        The path to request.
+    certificate
+        The name of the client certificate to present, if any.
+
+    Returns
+    -------
+    Status
+        The outcome, as `answer` describes it.
+    """
     return answer(connect(port, certificate), method, path)
 
 
-def deliver(body, headers):
-    """Return the status of a delivery, sent as GitHub sends it."""
+def deliver(body: bytes, headers: dict[str, str]) -> Status:
+    """Send a delivery as GitHub does.
+
+    Parameters
+    ----------
+    body
+        The delivery's body.
+    headers
+        The headers that GitHub adds.
+
+    Returns
+    -------
+    Status
+        The outcome, as `answer` describes it.
+    """
     return answer(connect(443), "POST", "/webhooks/github", body, headers)
 
 
-def answer(connection, *request):
-    """Send a request and return its status, or ``refused`` when TLS fails."""
+def answer(connection: Connection, *request: Any) -> Status:
+    """Send a request and close the connection.
+
+    Parameters
+    ----------
+    connection
+        The connection to use.
+    *request
+        The arguments of `http.client.HTTPConnection.request`.
+
+    Returns
+    -------
+    Status
+        The response's status, or ``"refused"`` if TLS failed or the server
+        closed the connection.
+
+    Raises
+    ------
+    TimeoutError
+        If the server stalls, which is not a refusal.
+    """
     try:
         connection.request(*request)
         return connection.getresponse().status
@@ -55,8 +127,24 @@ def answer(connection, *request):
         connection.close()
 
 
-def first_event(certificate):
-    """Return the data of the first event on a new stream."""
+def first_event(certificate: str) -> dict[str, Any]:
+    """Open a stream and read one event.
+
+    Parameters
+    ----------
+    certificate
+        The name of the client certificate to present.
+
+    Returns
+    -------
+    dict[str, Any]
+        The event's data.
+
+    Raises
+    ------
+    AssertionError
+        If the stream ends first.
+    """
     connection = connect(8443, certificate)
     connection.request("GET", "/v1/events")
     response = connection.getresponse()
@@ -67,13 +155,28 @@ def first_event(certificate):
     raise AssertionError("the stream ended without an event")
 
 
-def expect(label, actual, expected):
-    """Fail with a message unless the values match."""
+def expect(label: str, actual: object, expected: object) -> None:
+    """Check that two values match.
+
+    Parameters
+    ----------
+    label
+        What the values describe.
+    actual
+        The value that was found.
+    expected
+        The value that it must equal.
+
+    Raises
+    ------
+    AssertionError
+        If the values differ.
+    """
     if actual != expected:
         raise AssertionError(f"{label}: got {actual!r}, expected {expected!r}")
 
 
-def main():
+def main() -> None:
     """Run every check."""
     digest = hmac.new(b"molecule-secret", BODY, hashlib.sha256).hexdigest()
     headers = {
@@ -103,13 +206,19 @@ def main():
     expect("acknowledgement", status(8443, "POST", ack, "current"), 204)
 
 
-def wait_for_health():
-    """Wait for Caddy's certificate and the relay."""
+def wait_for_health() -> None:
+    """Wait for Caddy's certificate and the relay.
+
+    Raises
+    ------
+    AssertionError
+        If the relay does not become healthy.
+    """
     for _ in range(60):
         try:
             if status(443, "GET", "/healthz") == 204:
                 return
-        except FileNotFoundError:
+        except (FileNotFoundError, TimeoutError):
             pass
         time.sleep(0.5)
     raise AssertionError("the relay did not become healthy")

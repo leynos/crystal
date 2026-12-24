@@ -16,22 +16,13 @@
 - name: Prepare the volume
   when: relay_host_device | length > 0
   block:
-    - name: Install the file system tools
-      ansible.builtin.dnf:
-        name: xfsprogs
-        state: present
-
     - name: Wait for the volume to appear
       ansible.builtin.wait_for:
         path: "{{ relay_host_device }}"
         timeout: 60
 
-    # `force` stays false, so a volume that already holds data is kept.
-    - name: Create a file system on an empty volume
-      community.general.filesystem:
-        dev: "{{ relay_host_device }}"
-        fstype: xfs
-        force: false
+    - name: Provide a file system
+      ansible.builtin.import_tasks: format.yml
 
     # Without `nofail`, a missing volume would also stop SSH from starting.
     - name: Mount the volume

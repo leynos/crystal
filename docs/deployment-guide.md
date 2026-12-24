@@ -5,9 +5,9 @@ runs the relay on it behind Caddy. Running it creates resources that Scaleway
 charges for: a STARDUST1-S instance, an IPv4 address and a 10 GB block storage
 volume.
 
-The roles are tested in containers against a fake Scaleway API. No test covers
-the real API, the formatting and mounting of a real volume, a certificate from
-a public authority, or SELinux.
+The roles are tested in containers against a fake Scaleway API. Formatting is
+tested on a file. No test covers the real API, a real volume, a certificate
+from a public authority, or SELinux.
 
 ## Before the first run
 
@@ -33,7 +33,7 @@ consumer certificate. The relay's host receives only `webhook-secret`,
 ```sh
 umask 077
 mkdir -p deploy/secrets
-cd deploy/secrets
+pushd deploy/secrets
 openssl rand -hex 32 | tr -d '\n' > webhook-secret
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
   -days 3650 -subj '/CN=Relay client authority' \
@@ -44,9 +44,12 @@ openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
 printf 'extendedKeyUsage=clientAuth\n' > consumer.ext
 openssl x509 -req -in consumer.csr -CA client-ca.pem -CAkey client-ca.key \
   -CAcreateserial -days 365 -extfile consumer.ext -out consumer.pem
+popd
 ```
 
 ## Run the playbook
+
+From the repository's root directory:
 
 ```sh
 make deploy-collections
@@ -59,14 +62,16 @@ point the relay's DNS name at it. Caddy keeps trying to obtain a certificate
 until the name resolves.
 
 Then add a webhook in GitHub with the payload URL
-`https://<name>/webhooks/github`, the content type `application/json` and the
-contents of `webhook-secret`. GitHub sends a `ping`, which the relay stores
-like any other delivery.
+`https://relay.example.com/webhooks/github`, the content type
+`application/json` and the contents of `webhook-secret`. GitHub sends a `ping`,
+which the relay stores like any other delivery.
 
-Check the consumer's access:
+Check the consumer's access from `deploy/`, after replacing `relay.example.com`
+with the relay's DNS name:
 
 ```sh
-curl --cert consumer.pem --key consumer.key https://<name>:8443/metrics
+curl --cert secrets/consumer.pem --key secrets/consumer.key \
+  https://relay.example.com:8443/metrics
 ```
 
 ## Later changes
@@ -89,6 +94,10 @@ Running the playbook again applies changed settings and changes nothing else.
 
 - The playbook never deletes, detaches, resizes or reformats a volume, and it
   refuses a volume that belongs to another instance.
+- It formats a volume only if no file system is found and the first 64 MiB are
+  zeros. A volume with a damaged file system therefore stops the playbook and
+  can still be recovered.
+- It refuses an existing security group that accepts inbound traffic by default.
 - It refuses an instance name that is part of another instance's name in the
   project, because the Scaleway module cannot tell them apart.
 - The relay does not start without its volume mounted, so it cannot begin an

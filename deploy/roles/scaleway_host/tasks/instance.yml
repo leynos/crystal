@@ -9,6 +9,7 @@
     headers:
       X-Auth-Token: "{{ scaleway_host_token }}"
   register: scaleway_host_matches
+  no_log: true
 
 - name: Refuse a name that is part of another instance's name
   ansible.builtin.assert:
@@ -50,21 +51,20 @@
 
 # The address module creates a new address whenever it is not given an
 # identifier, so it runs only for an instance that has none.
-- name: List the project's addresses
+- name: Read the instance's addresses
   ansible.builtin.uri:
     url: >-
-      https://api.scaleway.com/instance/v1/zones/{{ scaleway_host_zone }}/ips?per_page=100&project={{
-      scaleway_host_project }}
+      https://api.scaleway.com/instance/v1/zones/{{ scaleway_host_zone }}/servers/{{
+      scaleway_host_instance.msg.id }}
     headers:
       X-Auth-Token: "{{ scaleway_host_token }}"
-  register: scaleway_host_addresses
+  register: scaleway_host_server
+  no_log: true
 
-- name: Find the instance's address
+- name: Find the instance's IPv4 address
   ansible.builtin.set_fact:
     scaleway_host_attached: >-
-      {{ scaleway_host_addresses.json.ips
-         | selectattr('server.id', 'defined')
-         | selectattr('server.id', 'equalto', scaleway_host_instance.msg.id) }}
+      {{ scaleway_host_server.json.server.public_ips | selectattr('family', 'equalto', 'inet') }}
 
 - name: Attach a new address
   community.general.scaleway_ip:

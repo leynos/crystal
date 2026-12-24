@@ -93,7 +93,8 @@ DEPLOY_COLLECTIONS ?= $(CURDIR)/deploy/.collections
 DEPLOY_ENV = ANSIBLE_COLLECTIONS_PATH="$(DEPLOY_COLLECTIONS)"
 # Keeps the container names of concurrent runs on one machine apart.
 MOLECULE_INSTANCE_SUFFIX ?= $(shell id -un)-$(shell echo $$PPID)
-CRYSTAL_BINARY ?= $(or $(CARGO_TARGET_DIR),$(CURDIR)/target)/release/$(TARGET)
+# Molecule runs in the role's directory, so a relative path would not resolve.
+CRYSTAL_BINARY ?= $(abspath $(or $(CARGO_TARGET_DIR),target)/release/$(TARGET))
 # The shared CV-005 checker is pinned by one revision, so a rule fix is a pin
 # bump and the generated project never carries its own copy of the rules.
 CV005_CONTRACTS_REF ?= 38905b4b2caec5b049438e6dc3f3f6b36c04d2df
