@@ -303,9 +303,10 @@ components:
           examples: [check_run]
         signature_256:
           type: string
-          pattern: ^sha256=[0-9a-fA-F]{64}$
+          pattern: ^sha256=[0-9a-f]{64}$
           description: |
-            The `X-Hub-Signature-256` value, for checking the body again.
+            The `X-Hub-Signature-256` value, for checking the body again. Its
+            digits are in lower case.
         content_type:
           type: string
           description: The `Content-Type` value, when GitHub sent one.

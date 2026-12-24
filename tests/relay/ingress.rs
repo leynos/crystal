@@ -132,7 +132,11 @@ async fn full_queue_refuses_and_stays_healthy() {
         (StatusCode::SERVICE_UNAVAILABLE, "queue_full".to_owned()),
         "the limit is reported"
     );
-    assert_eq!(relay.service.status(), Status::Running, "it keeps running");
+    assert_eq!(
+        relay.service.lifecycle().status(),
+        Status::Running,
+        "it keeps running"
+    );
 }
 
 /// The smaller limit applies when one body could exceed the total.
@@ -177,7 +181,11 @@ async fn reports_leave_a_full_relay_unchanged() {
     }
     let after = relay.service.depth().await.expect("the depth is readable");
     assert_eq!(after, before, "the queue is unchanged");
-    assert_eq!(relay.service.status(), Status::Running, "it keeps running");
+    assert_eq!(
+        relay.service.lifecycle().status(),
+        Status::Running,
+        "it keeps running"
+    );
 }
 
 #[tokio::test]
@@ -195,7 +203,7 @@ async fn storage_failure_is_never_acknowledged() {
         "GitHub sees a failure"
     );
     assert_eq!(
-        relay.service.status(),
+        relay.service.lifecycle().status(),
         Status::Failed,
         "a restart is needed"
     );

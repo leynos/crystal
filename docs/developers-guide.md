@@ -132,14 +132,20 @@ Dependencies point inwards. The domain, service and queue port must not import
 axum or redb. [The design](crystal-design.md#4-architecture) gives the reasons
 and the guarantees.
 
-| Layer            | Where                                           | Holds                                                 |
-| ---------------- | ----------------------------------------------- | ----------------------------------------------------- |
-| Domain           | `src/domain/`                                   | Deliveries, receipts and signature checks             |
-| Service          | `src/service.rs`                                | `RelayService`: accept, stream, acknowledge and stop  |
-| Queue port       | `src/queue.rs`                                  | The `DeliveryQueue` trait and its durability contract |
-| Storage adapter  | `src/adapters/redb_*.rs`                        | `RedbQueue`, and the stored layout with its version   |
-| HTTP adapters    | `src/adapters/http/`                            | One router for GitHub and one for the consumer        |
-| Composition root | `src/main.rs`, `src/config.rs`, `src/server.rs` | Settings, wiring and shutdown                         |
+- The domain defines deliveries, receipts and signature checks. It never sees a
+  header or an event: the adapters translate those, including the `sha256=`
+  text form of a signature.
+- `RelayService` accepts and acknowledges deliveries. A storage failure during
+  either stops the relay.
+- `Subscription` releases deliveries in order. Only
+  `RelayService::take_over_stream` creates one, and doing so ends the previous
+  stream.
+- `Lifecycle` holds the status. `record_failure` and `stop` are the only
+  commands that change it. A query such as `RelayService::depth` returns its
+  error, and the caller decides whether to record it. `/metrics` does.
+
+[The repository layout](repository-layout.md#path-responsibilities) lists where
+each part lives.
 
 A change to the stored layout in `redb_record.rs` needs a new record version,
 because existing queues must stay readable.

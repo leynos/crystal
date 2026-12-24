@@ -21,6 +21,7 @@ use time::OffsetDateTime;
 
 use super::problem::Problem;
 use crate::{
+    adapters::signature_text,
     domain::{Delivery, DeliveryMetadata, ReceiptId},
     queue::{AckOutcome, QueueDepth},
     service::{RelayService, Status, StreamItem, Subscription},
@@ -59,7 +60,7 @@ struct Payload<'a> {
     received_at: OffsetDateTime,
     delivery_id: &'a str,
     event: &'a str,
-    signature_256: &'a str,
+    signature_256: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     content_type: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -83,7 +84,7 @@ impl<'a> From<&'a Delivery> for Payload<'a> {
             received_at: *received_at,
             delivery_id: &github.delivery_id,
             event: &github.event,
-            signature_256: &github.signature_256,
+            signature_256: signature_text::write(&github.signature),
             content_type: github.content_type.as_deref(),
             hook_id: github.hook_id.as_deref(),
             installation_target_id: github.installation_target_id.as_deref(),
@@ -107,11 +108,12 @@ impl Drop for ActiveStream {
     fn drop(&mut self) { metrics::gauge!("crystal_streams_active").decrement(1.0); }
 }
 
+/// Opens the consumer's stream, which takes over from any earlier one.
 async fn events(State(service): State<RelayService>) -> Response {
-    if service.status() != Status::Running {
+    if service.lifecycle().status() != Status::Running {
         return Problem::StorageUnavailable.into_response();
     }
-    let events = event_stream(ActiveStream::new(service.subscribe()));
+    let events = event_stream(ActiveStream::new(service.take_over_stream()));
     let keep_alive = KeepAlive::new().interval(KEEP_ALIVE).text("keep-alive");
     let body = Sse::new(events).keep_alive(keep_alive);
     ([(header::CACHE_CONTROL, "no-store")], body).into_response()
@@ -158,8 +160,16 @@ async fn acknowledge(
     response
 }
 
+/// Renders every metric, after measuring the queue.
+///
+/// An unreadable queue stops the relay. A restart may repair storage before
+/// GitHub sends the next delivery.
 async fn render_metrics(State(metrics): State<Metrics>) -> Result<String, Problem> {
-    let depth = metrics.service.depth().await?;
+    let depth = metrics
+        .service
+        .depth()
+        .await
+        .inspect_err(|error| metrics.service.lifecycle().record_failure(error))?;
     record_depth(&depth, metrics.service.now());
     Ok(metrics.handle.render())
 }

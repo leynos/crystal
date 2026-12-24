@@ -65,6 +65,8 @@ pub trait DeliveryQueue: Send + Sync + 'static {
 
     /// Returns the oldest delivery without removing it.
     ///
+    /// This changes nothing. The caller decides what follows from a failure.
+    ///
     /// # Errors
     ///
     /// Fails when storage is unusable.
@@ -78,6 +80,8 @@ pub trait DeliveryQueue: Send + Sync + 'static {
     fn acknowledge(&self, receipt: ReceiptId) -> Result<AckOutcome, QueueError>;
 
     /// Reports how much is stored.
+    ///
+    /// This changes nothing. The caller decides what follows from a failure.
     ///
     /// # Errors
     ///

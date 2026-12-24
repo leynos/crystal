@@ -102,7 +102,7 @@ redb.
   a delivery.
 - **Queue port:** `enqueue`, `head`, `acknowledge` and `depth`.
 - **Relay service:** Verifies and enqueues deliveries, wakes the active stream,
-  and tracks which stream is active.
+  tracks which stream is active, and records whether the relay must stop.
 - **Ingress adapter:** Applies limits and maps outcomes to status codes.
 - **Consumer adapter:** Encodes events and acknowledgements.
 - **redb adapter:** Implements the queue port. It owns the stored layout, as the
@@ -112,13 +112,13 @@ redb.
 
 ### 5.1 Accepting a delivery
 
-1. Check that the GitHub headers are present, or answer `400`. A missing
-   signature answers `401`.
+1. Check that the GitHub headers are present, or answer `400`. A missing or
+   malformed signature answers `401`.
 2. Reserve memory for the declared length, or for 25 MiB when no length is
    declared. A longer declared length answers `413`.
 3. Read the body, or answer `413` when it exceeds 25 MiB. Steps 2 and 3
    together may take 5 seconds, after which the answer is `408`.
-4. Check the signature in constant time, or answer `401`.
+4. Check in constant time that the signature covers the body, or answer `401`.
 5. Commit the record, then answer `202`. A commit that takes longer than
    4 seconds answers `503 busy`, although it may still complete.
 

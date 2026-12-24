@@ -12,7 +12,7 @@ use crystal::{
         http::{IngressLimits, consumer_router, ingress_router},
         redb_queue::RedbQueue,
     },
-    domain::{Delivery, DeliveryMetadata, GithubMetadata, ReceiptId, WebhookSecret},
+    domain::{Delivery, DeliveryMetadata, GithubMetadata, ReceiptId, Signature, WebhookSecret},
     queue::{DeliveryQueue, QueueError, QueueLimits},
     service::RelayService,
 };
@@ -51,7 +51,7 @@ pub fn delivery(body: Vec<u8>) -> Delivery {
             github: GithubMetadata {
                 delivery_id: "guid".to_owned(),
                 event: "push".to_owned(),
-                signature_256: "sha256=00".to_owned(),
+                signature: Signature::from([0; 32]),
                 content_type: Some("application/json".to_owned()),
                 hook_id: None,
                 installation_target_id: None,

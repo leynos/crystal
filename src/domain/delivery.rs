@@ -4,6 +4,8 @@ use bytes::Bytes;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use super::Signature;
+
 /// Opaque identifier of one accepted delivery.
 ///
 /// # Examples
@@ -48,15 +50,15 @@ impl std::fmt::Display for ReceiptId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { self.0.fmt(f) }
 }
 
-/// Values copied from the headers GitHub sent.
+/// What GitHub says about a delivery.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GithubMetadata {
     /// GitHub's own delivery identifier, reused when GitHub redelivers.
     pub delivery_id: String,
     /// Event name, such as `check_run`.
     pub event: String,
-    /// `X-Hub-Signature-256` exactly as received.
-    pub signature_256: String,
+    /// Proof that GitHub sent the body.
+    pub signature: Signature,
     /// Media type of the body.
     pub content_type: Option<String>,
     /// Identifier of the webhook configuration.

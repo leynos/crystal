@@ -62,7 +62,7 @@ compact and omits build output such as `target/`.
 │   ├── main.rs
 │   ├── queue.rs
 │   ├── server.rs
-│   └── service.rs
+│   └── service/
 
 ├── tests/
 │   └── relay/
@@ -139,8 +139,18 @@ compact and omits build output such as `target/`.
 - `docs/repository-layout.md`: Documents the repository tree and path
   responsibilities.
 
-- `src/lib.rs`: Contains library support for application logic and doctested
-  examples.
+- `src/domain/`: Defines deliveries, receipts and signature checks.
+- `src/service/`: Holds the relay's rules: accepting and acknowledging
+  deliveries, the consumer's stream, and the relay's lifecycle.
+- `src/queue.rs`: Defines the `DeliveryQueue` port and its durability contract.
+- `src/adapters/redb_queue.rs`, `src/adapters/redb_record.rs`: Implement the
+  queue port, and define the stored layout with its version.
+- `src/adapters/http/`: Holds one router for GitHub and one for the consumer.
+- `src/adapters/signature_text.rs`: Reads and writes the text form of a
+  signature.
+- `src/config.rs`: Reads settings from the environment.
+- `src/server.rs`: Runs both listeners until shutdown or a storage failure.
+- `src/lib.rs`: Declares the crate's modules.
 - `src/main.rs`: Contains the application entrypoint and top-level executable
   wiring.
 

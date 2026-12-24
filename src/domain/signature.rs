@@ -4,13 +4,12 @@ use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use thiserror::Error;
 
-const PREFIX: &str = "sha256=";
 const DIGEST_BYTES: usize = 32;
 
 /// Reasons a signature is not accepted.
 #[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
 pub enum SignatureError {
-    /// The header is not `sha256=` followed by 64 hexadecimal digits.
+    /// The digest is not 64 hexadecimal digits.
     #[error("signature is malformed")]
     Malformed,
     /// The signature does not match the body.
@@ -21,23 +20,32 @@ pub enum SignatureError {
     EmptySecret,
 }
 
-/// A well-formed, unverified signature.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// An HMAC-SHA256 digest that claims to cover a body.
+///
+/// Its text form is the digest in lower-case hexadecimal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Signature([u8; DIGEST_BYTES]);
 
 impl Signature {
-    /// Reads the value of an `X-Hub-Signature-256` header.
+    /// Reads a digest written as 64 hexadecimal digits in either case.
     ///
     /// # Errors
     ///
     /// Returns [`SignatureError::Malformed`] for any other shape.
-    pub fn parse(header: &str) -> Result<Self, SignatureError> {
-        let digits = header
-            .strip_prefix(PREFIX)
-            .ok_or(SignatureError::Malformed)?;
+    pub fn from_hex(digits: &str) -> Result<Self, SignatureError> {
         let mut digest = [0; DIGEST_BYTES];
         hex::decode_to_slice(digits, &mut digest).map_err(|_| SignatureError::Malformed)?;
         Ok(Self(digest))
+    }
+}
+
+impl From<[u8; DIGEST_BYTES]> for Signature {
+    fn from(digest: [u8; DIGEST_BYTES]) -> Self { Self(digest) }
+}
+
+impl std::fmt::Display for Signature {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&hex::encode(self.0))
     }
 }
 
@@ -75,9 +83,8 @@ impl WebhookSecret {
     /// # fn main() -> Result<(), SignatureError> {
     /// // The example published in GitHub's webhook documentation.
     /// let secret = WebhookSecret::new(b"It's a Secret to Everybody")?;
-    /// let signature = Signature::parse(
-    ///     "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17",
-    /// )?;
+    /// let signature =
+    ///     Signature::from_hex("757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17")?;
     /// secret.verify(b"Hello, World!", &signature)?;
     /// assert_eq!(
     ///     secret.verify(b"Hello, World?", &signature),

@@ -4,13 +4,17 @@ use std::{
     io::Write,
     net::TcpListener,
     process::{Child, Command},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use reqwest::{Client, StatusCode};
 use tempfile::TempDir;
 
 use crate::support::{ReceivedEvent, SECRET, TestResult, parse_event, sign};
+
+/// Longest wait for the relay to start. Opening the database syncs the disk,
+/// which can take many seconds on a busy machine.
+const START_LIMIT: Duration = Duration::from_secs(75);
 
 /// A running relay, killed when dropped.
 struct Process {
@@ -47,12 +51,16 @@ async fn start(directory: &TempDir, client: &Client) -> TestResult<Process> {
         .env_remove("CRYSTAL_MAX_BYTES")
         .env_remove("RUST_LOG")
         .spawn()?;
-    let process = Process {
+    let mut process = Process {
         child,
         ingress,
         consumer,
     };
-    for _ in 0..200 {
+    let started = Instant::now();
+    while started.elapsed() < START_LIMIT {
+        if let Some(status) = process.child.try_wait()? {
+            return Err(format!("the relay exited with {status}").into());
+        }
         let health = client.get(format!("http://{}/healthz", process.ingress));
         if health.send().await.is_ok() {
             return Ok(process);

@@ -66,7 +66,7 @@ async fn run(config: Config) -> eyre::Result<()> {
         consumer = %config.consumer_address,
         "relay started"
     );
-    server::run(service, sites, shutdown_signal()).await?;
+    server::run(service.lifecycle().clone(), sites, shutdown_signal()).await?;
     tracing::info!("relay stopped");
     Ok(())
 }

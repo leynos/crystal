@@ -18,8 +18,9 @@ use tokio::{
 
 use super::problem::Problem;
 use crate::{
+    adapters::signature_text,
     domain::GithubMetadata,
-    service::{RelayService, Status},
+    service::{Lifecycle, RelayService, Status},
 };
 
 /// Bounds on the work one delivery can cause.
@@ -58,20 +59,21 @@ struct Ingress {
 
 /// Builds the routes for the public listener.
 pub fn router(service: RelayService, limits: IngressLimits) -> Router {
-    let ingress = Ingress::new(service.clone(), limits);
+    let lifecycle = service.lifecycle().clone();
+    let ingress = Ingress::new(service, limits);
     Router::new()
         .route("/webhooks/github", post(receive))
         .with_state(ingress)
         .merge(
             Router::new()
                 .route("/healthz", get(healthz))
-                .with_state(service),
+                .with_state(lifecycle),
         )
 }
 
 /// Reports whether deliveries can be accepted, without touching the disk.
-async fn healthz(State(service): State<RelayService>) -> Result<StatusCode, Problem> {
-    match service.status() {
+async fn healthz(State(lifecycle): State<Lifecycle>) -> Result<StatusCode, Problem> {
+    match lifecycle.status() {
         Status::Running => Ok(StatusCode::NO_CONTENT),
         Status::Stopping | Status::Failed => Err(Problem::StorageUnavailable),
     }
@@ -173,10 +175,11 @@ async fn read_body(body: Body, limit: u32) -> Result<Bytes, Problem> {
         })
 }
 
-/// Copies the GitHub headers that a consumer needs.
+/// Translates the GitHub headers that a consumer needs.
 fn github_metadata(headers: &HeaderMap) -> Result<GithubMetadata, Problem> {
+    let signature = text(headers, "x-hub-signature-256")?.ok_or(Problem::InvalidSignature)?;
     Ok(GithubMetadata {
-        signature_256: text(headers, "x-hub-signature-256")?.ok_or(Problem::InvalidSignature)?,
+        signature: signature_text::parse(&signature)?,
         delivery_id: text(headers, "x-github-delivery")?.ok_or(Problem::MissingHeader)?,
         event: text(headers, "x-github-event")?.ok_or(Problem::MissingHeader)?,
         content_type: text(headers, "content-type")?,

@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use super::signature_text;
 use crate::{
-    domain::{Delivery, DeliveryMetadata, GithubMetadata},
+    domain::{Delivery, DeliveryMetadata, GithubMetadata, SignatureError},
     queue::QueueError,
 };
 
@@ -47,7 +48,7 @@ impl From<DeliveryMetadata> for StoredMetadata {
             received_at: metadata.received_at,
             delivery_id: github.delivery_id,
             event: github.event,
-            signature_256: github.signature_256,
+            signature_256: signature_text::write(&github.signature),
             content_type: github.content_type,
             hook_id: github.hook_id,
             installation_target_id: github.installation_target_id,
@@ -56,21 +57,23 @@ impl From<DeliveryMetadata> for StoredMetadata {
     }
 }
 
-impl From<StoredMetadata> for DeliveryMetadata {
-    fn from(stored: StoredMetadata) -> Self {
-        Self {
+impl TryFrom<StoredMetadata> for DeliveryMetadata {
+    type Error = SignatureError;
+
+    fn try_from(stored: StoredMetadata) -> Result<Self, Self::Error> {
+        Ok(Self {
             receipt_id: stored.receipt_id.into(),
             received_at: stored.received_at,
             github: GithubMetadata {
                 delivery_id: stored.delivery_id,
                 event: stored.event,
-                signature_256: stored.signature_256,
+                signature: signature_text::parse(&stored.signature_256)?,
                 content_type: stored.content_type,
                 hook_id: stored.hook_id,
                 installation_target_id: stored.installation_target_id,
                 installation_target_type: stored.installation_target_type,
             },
-        }
+        })
     }
 }
 
@@ -93,7 +96,7 @@ pub(super) fn decode_metadata(record: (u8, &[u8], &[u8])) -> Result<DeliveryMeta
     if record.0 != VERSION {
         return Err(QueueError::Corrupt("unsupported record version"));
     }
-    serde_json::from_slice::<StoredMetadata>(record.1)
-        .map(DeliveryMetadata::from)
-        .map_err(|_| QueueError::Corrupt("unreadable metadata"))
+    let stored: StoredMetadata =
+        serde_json::from_slice(record.1).map_err(|_| QueueError::Corrupt("unreadable metadata"))?;
+    DeliveryMetadata::try_from(stored).map_err(|_| QueueError::Corrupt("unreadable signature"))
 }

@@ -1,4 +1,4 @@
-//! A failed read stops the relay, so that a restart can reopen storage.
+//! Which failures stop the relay, so that a restart can reopen storage.
 
 use std::time::Duration;
 
@@ -17,17 +17,15 @@ use tower::ServiceExt;
 
 use crate::support::{Relay, TestResult};
 
-/// A queue that can no longer be read.
-struct UnreadableQueue;
+/// A queue that can be neither read nor acknowledged.
+struct BrokenQueue;
 
-impl DeliveryQueue for UnreadableQueue {
+impl DeliveryQueue for BrokenQueue {
     fn enqueue(&self, _: &Delivery) -> Result<(), QueueError> { Ok(()) }
 
     fn head(&self) -> Result<Option<Delivery>, QueueError> { Err(failure()) }
 
-    fn acknowledge(&self, _: ReceiptId) -> Result<AckOutcome, QueueError> {
-        Ok(AckOutcome::Unknown)
-    }
+    fn acknowledge(&self, _: ReceiptId) -> Result<AckOutcome, QueueError> { Err(failure()) }
 
     fn depth(&self) -> Result<QueueDepth, QueueError> { Err(failure()) }
 }
@@ -36,18 +34,31 @@ fn failure() -> QueueError {
     QueueError::Storage(Box::new(std::io::Error::other("the disk failed")))
 }
 
-fn relay() -> TestResult<Relay> { Relay::over(UnreadableQueue, IngressLimits::default()) }
+fn relay() -> TestResult<Relay> { Relay::over(BrokenQueue, IngressLimits::default()) }
 
 #[tokio::test]
-async fn failed_depth_is_reported_and_stops_the_relay() {
+async fn failed_depth_leaves_the_decision_to_its_caller() {
     let relay = relay().expect("the relay starts");
-    let result = relay.service.depth().await;
-    assert!(
-        matches!(result, Err(QueueError::Storage(_))),
-        "unexpected result: {result:?}"
+    let error = relay.service.depth().await.expect_err("the read fails");
+    let lifecycle = relay.service.lifecycle();
+    assert_eq!(lifecycle.status(), Status::Running, "a query stops nothing");
+    lifecycle.record_failure(&error);
+    assert_eq!(lifecycle.status(), Status::Failed, "the command does");
+    lifecycle.stop();
+    assert_eq!(lifecycle.status(), Status::Failed, "a failure is kept");
+}
+
+#[tokio::test]
+async fn failed_acknowledgement_stops_the_relay() {
+    let relay = relay().expect("the relay starts");
+    let answer = relay.acknowledge(&ReceiptId::random().to_string()).await;
+    assert_eq!(
+        answer.expect("the router answers"),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "the failure is not hidden"
     );
     assert_eq!(
-        relay.service.status(),
+        relay.service.lifecycle().status(),
         Status::Failed,
         "a restart is needed"
     );
@@ -68,7 +79,7 @@ async fn failed_metrics_request_stops_the_relay() {
         "the failure is not hidden"
     );
     assert_eq!(
-        relay.service.status(),
+        relay.service.lifecycle().status(),
         Status::Failed,
         "a restart is needed"
     );
@@ -87,7 +98,7 @@ async fn failed_head_ends_the_stream_and_stops_the_relay() {
         "no event is sent"
     );
     assert_eq!(
-        relay.service.status(),
+        relay.service.lifecycle().status(),
         Status::Failed,
         "a restart is needed"
     );

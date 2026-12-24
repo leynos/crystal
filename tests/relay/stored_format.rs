@@ -1,7 +1,7 @@
 //! The database's layout, which outlives any one version of the program.
 
 use crystal::{
-    domain::{Delivery, DeliveryMetadata, GithubMetadata, ReceiptId},
+    domain::{Delivery, DeliveryMetadata, GithubMetadata, ReceiptId, Signature},
     queue::{DeliveryQueue, QueueError},
 };
 use redb::{Database, TableDefinition};
@@ -17,11 +17,14 @@ const DELIVERIES: TableDefinition<u64, (u8, &[u8], &[u8])> = TableDefinition::ne
 const METADATA: &str = concat!(
     r#"{"receipt_id":"7f0c2f0e-6d0b-4c1c-9a3a-0b8f2c6f4f55","#,
     r#""received_at":"2026-01-02T03:04:05Z","delivery_id":"guid","event":"push","#,
-    r#""signature_256":"sha256=00","hook_id":"42"}"#,
+    r#""signature_256":"sha256=757107ea0eb2509fc211221cce984b8a"#,
+    r#"37570b6d7586c22c46f4379c8b043e17","hook_id":"42"}"#,
 );
 
 /// Returns a disk holding one record of each version, in order.
-fn disk_holding(versions: &[u8]) -> TestResult<PowerLossDisk> {
+fn disk_holding(versions: &[u8]) -> TestResult<PowerLossDisk> { disk_with(versions, METADATA) }
+
+fn disk_with(versions: &[u8], metadata: &str) -> TestResult<PowerLossDisk> {
     let disk = PowerLossDisk::default();
     let database = Database::builder().create_with_backend(disk.clone())?;
     let transaction = database.begin_write()?;
@@ -30,7 +33,7 @@ fn disk_holding(versions: &[u8]) -> TestResult<PowerLossDisk> {
         for (sequence, version) in (0..).zip(versions) {
             deliveries.insert(
                 sequence,
-                (*version, METADATA.as_bytes(), b"body".as_slice()),
+                (*version, metadata.as_bytes(), b"body".as_slice()),
             )?;
         }
     }
@@ -50,7 +53,10 @@ fn version_1_records_stay_readable() {
             github: GithubMetadata {
                 delivery_id: "guid".to_owned(),
                 event: "push".to_owned(),
-                signature_256: "sha256=00".to_owned(),
+                signature: Signature::from_hex(
+                    "757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17",
+                )
+                .expect("the digest is well formed"),
                 content_type: None,
                 hook_id: Some("42".to_owned()),
                 installation_target_id: None,
@@ -71,6 +77,17 @@ fn later_versions_stop_startup(#[case] versions: &[u8]) {
     let error = open(disk, AMPLE).expect_err("the queue does not open");
     assert!(
         matches!(error, QueueError::Corrupt("unsupported record version")),
+        "unexpected error: {error:?}"
+    );
+}
+
+#[test]
+fn unreadable_signature_stops_startup() {
+    let damaged = METADATA.replace("sha256=75", "sha256=");
+    let disk = disk_with(&[1], &damaged).expect("the record is written");
+    let error = open(disk, AMPLE).expect_err("the queue does not open");
+    assert!(
+        matches!(error, QueueError::Corrupt("unreadable signature")),
         "unexpected error: {error:?}"
     );
 }

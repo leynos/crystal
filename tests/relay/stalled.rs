@@ -10,12 +10,15 @@ use crystal::{
     adapters::{http::IngressLimits, redb_queue::RedbQueue},
     domain::{Delivery, ReceiptId},
     queue::{AckOutcome, DeliveryQueue, QueueDepth, QueueError},
-    service::{RelayService, StreamItem},
+    service::{RelayService, Status, StreamItem},
 };
 use rstest::rstest;
 use tokio::{sync::Notify, time::timeout};
 
-use crate::support::{AMPLE, Relay, TestResult, open};
+use crate::{
+    power_loss::PowerLossDisk,
+    support::{AMPLE, Relay, TestResult, open},
+};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 const BODY: &[u8] = &[b'x'; 64];
@@ -85,10 +88,12 @@ impl DeliveryQueue for GatedQueue {
 }
 
 /// Starts a relay whose memory budget fits exactly one `BODY`.
-fn gated_relay() -> TestResult<(Relay, Arc<Gate>)> {
+fn gated_relay() -> TestResult<(Relay, Arc<Gate>)> { gated_relay_on(PowerLossDisk::default()) }
+
+fn gated_relay_on(disk: PowerLossDisk) -> TestResult<(Relay, Arc<Gate>)> {
     let gate = Arc::new(Gate::default());
     let queue = GatedQueue {
-        queue: open(crate::power_loss::PowerLossDisk::default(), AMPLE)?,
+        queue: open(disk, AMPLE)?,
         gate: Arc::clone(&gate),
     };
     let limits = IngressLimits {
@@ -128,6 +133,31 @@ async fn unfinished_commit_keeps_its_share_of_the_memory_budget() {
         .expect("the router answers");
 }
 
+#[tokio::test]
+async fn commit_that_fails_after_its_request_stops_the_relay() {
+    let disk = PowerLossDisk::default();
+    let (relay, gate) = gated_relay_on(disk.clone()).expect("the relay starts");
+    gate.close();
+    let slow = relay.post(BODY).await.expect("the router answers");
+    assert_eq!(
+        slow.status(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "the request ends before its commit"
+    );
+    let lifecycle = relay.service.lifecycle();
+    assert_eq!(
+        lifecycle.status(),
+        Status::Running,
+        "nothing has failed yet"
+    );
+    disk.fail_after(0);
+    gate.open();
+    timeout(PATIENCE, lifecycle.stopped())
+        .await
+        .expect("the failure is noticed although nobody waits for it");
+    assert_eq!(lifecycle.status(), Status::Failed, "a restart is needed");
+}
+
 /// Something that ends a stream.
 #[derive(Clone, Copy, Debug)]
 enum Ending {
@@ -138,8 +168,8 @@ enum Ending {
 impl Ending {
     fn apply(self, service: &RelayService) {
         match self {
-            Self::NewerStream => drop(service.subscribe()),
-            Self::Stop => service.stop(),
+            Self::NewerStream => drop(service.take_over_stream()),
+            Self::Stop => service.lifecycle().stop(),
         }
     }
 }
@@ -158,7 +188,7 @@ async fn stream_ended_during_a_read_sends_nothing_more(
     gate.reached.notified().await;
     gate.close();
 
-    let mut stream = relay.service.subscribe();
+    let mut stream = relay.service.take_over_stream();
     let reading = tokio::spawn(async move { stream.next().await });
     gate.reached.notified().await;
     ending.apply(&relay.service);

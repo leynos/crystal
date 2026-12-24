@@ -2,12 +2,16 @@
 
 use std::time::Duration;
 
-use axum::http::{HeaderValue, StatusCode};
+use axum::{
+    body::Body,
+    http::{HeaderValue, Request, StatusCode},
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use crystal::adapters::http::IngressLimits;
+use crystal::{adapters::http::IngressLimits, service::Status};
 use proptest::prelude::*;
 use rstest::rstest;
 use serde_json::json;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::time::timeout;
 use tower::ServiceExt;
 
@@ -22,6 +26,12 @@ fn relay() -> TestResult<Relay> { Relay::new(AMPLE, IngressLimits::default()) }
 async fn expect_event(events: &mut EventReader) -> TestResult<ReceivedEvent> {
     let event = timeout(PATIENCE, events.next()).await??;
     event.ok_or_else(|| "the stream ended".into())
+}
+
+/// Checks that a stream sends nothing, which also leaves it waiting.
+async fn expect_silence(events: &mut EventReader) {
+    let outcome = timeout(QUIET, events.next()).await;
+    assert!(outcome.is_err(), "unexpected event: {outcome:?}");
 }
 
 fn body_of(event: &ReceivedEvent) -> TestResult<Vec<u8>> {
@@ -82,6 +92,7 @@ async fn reconnecting_repeats_the_same_receipt() {
 async fn newer_stream_ends_the_older_one() {
     let relay = relay().expect("the relay starts");
     let mut older = relay.events().await.expect("the stream opens");
+    expect_silence(&mut older).await;
     let mut newer = relay.events().await.expect("a second stream opens");
     let last = expect_event(&mut older).await.expect("an event arrives");
     assert_eq!(last.name, "superseded", "the older stream is told why");
@@ -92,11 +103,50 @@ async fn newer_stream_ends_the_older_one() {
     assert_eq!(event.name, "webhook", "the newer stream is served");
 }
 
+/// Only opening a stream may end another, and only a command may stop the relay.
+#[tokio::test]
+async fn measuring_the_queue_changes_nothing() {
+    let relay = relay().expect("the relay starts");
+    relay.post(b"first").await.expect("first is posted");
+    relay.post(b"second").await.expect("second is posted");
+    let mut events = relay.events().await.expect("the stream opens");
+    let first = expect_event(&mut events).await.expect("an event arrives");
+    let before = relay.service.depth().await.expect("the depth is readable");
+
+    let request = Request::get("/metrics").body(Body::empty());
+    let answer = relay
+        .consumer
+        .clone()
+        .oneshot(request.expect("the request is valid"))
+        .await;
+    assert_eq!(
+        answer.expect("the router answers").status(),
+        StatusCode::OK,
+        "the metrics are served"
+    );
+
+    let after = relay.service.depth().await.expect("the depth is readable");
+    assert_eq!(after, before, "the queue is unchanged");
+    assert_eq!(
+        relay.service.lifecycle().status(),
+        Status::Running,
+        "the relay still runs"
+    );
+    relay.acknowledge(&first.id).await.expect("an answer");
+    let second = expect_event(&mut events).await.expect("an event arrives");
+    assert_eq!(
+        body_of(&second).expect("a body"),
+        b"second",
+        "the same stream continues"
+    );
+}
+
 #[tokio::test]
 async fn stopping_ends_the_stream() {
     let relay = relay().expect("the relay starts");
     let mut events = relay.events().await.expect("the stream opens");
-    relay.service.stop();
+    expect_silence(&mut events).await;
+    relay.service.lifecycle().stop();
     let end = timeout(PATIENCE, events.next())
         .await
         .expect("the stream ends promptly");
@@ -160,9 +210,13 @@ async fn event_carries_the_headers_that_github_sent() {
         Some(event.id.as_str()),
         "the receipt is also the event's identifier"
     );
-    assert!(
-        fields.remove("received_at").is_some(),
-        "the time of acceptance is included"
+    let received_at = fields.remove("received_at");
+    let text = received_at.as_ref().and_then(|value| value.as_str());
+    let depth = relay.service.depth().await.expect("the depth is readable");
+    assert_eq!(
+        text.and_then(|time| OffsetDateTime::parse(time, &Rfc3339).ok()),
+        Some(depth.oldest.expect("the delivery is still stored")),
+        "{received_at:?} is the time of acceptance as an RFC 3339 string"
     );
     assert_eq!(
         event.data,

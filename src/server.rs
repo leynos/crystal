@@ -6,7 +6,7 @@ use axum::Router;
 use thiserror::Error;
 use tokio::net::TcpListener;
 
-use crate::service::{RelayService, Status};
+use crate::service::{Lifecycle, Status};
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
@@ -46,34 +46,34 @@ pub struct Sites {
 /// Returns [`ServerError::Storage`] after a storage failure, so that a
 /// supervisor restarts the process and the database is reopened.
 pub async fn run(
-    service: RelayService,
+    lifecycle: Lifecycle,
     sites: Sites,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), ServerError> {
     let serve = |site: Site| {
-        axum::serve(site.listener, site.router).with_graceful_shutdown(stopped(service.clone()))
+        axum::serve(site.listener, site.router).with_graceful_shutdown(stopped(lifecycle.clone()))
     };
     let ingress = serve(sites.ingress);
     let consumer = serve(sites.consumer);
     tokio::select! {
         result = async { tokio::try_join!(ingress, consumer) } => { result?; }
-        () = stop_after(&service, shutdown) => {
+        () = stop_after(&lifecycle, shutdown) => {
             tracing::warn!("connections were still open at the shutdown deadline");
         }
     }
-    if service.status() == Status::Failed {
+    if lifecycle.status() == Status::Failed {
         return Err(ServerError::Storage);
     }
     Ok(())
 }
 
-async fn stopped(service: RelayService) { service.stopped().await; }
+async fn stopped(lifecycle: Lifecycle) { lifecycle.stopped().await; }
 
 /// Completes when draining has taken too long.
-async fn stop_after(service: &RelayService, shutdown: impl Future<Output = ()>) {
+async fn stop_after(lifecycle: &Lifecycle, shutdown: impl Future<Output = ()>) {
     tokio::select! {
-        () = shutdown => service.stop(),
-        () = service.stopped() => {}
+        () = shutdown => lifecycle.stop(),
+        () = lifecycle.stopped() => {}
     }
     tokio::time::sleep(SHUTDOWN_GRACE).await;
 }
