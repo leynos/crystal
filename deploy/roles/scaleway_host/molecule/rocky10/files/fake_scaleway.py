@@ -129,7 +129,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path.endswith("/attach-volume"):
             volume = find("volumes", body["volume_id"])
             volume["status"] = "in_use"
-            volume["references"] = [{"product_resource_id": server_id}]
+            volume["references"] = [
+                {"product_resource_id": server_id, "status": "attached"}
+            ]
         else:
             find("servers", server_id)["state"] = "running"
         return {"server": find("servers", server_id)}
