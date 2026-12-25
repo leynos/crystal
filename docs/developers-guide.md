@@ -134,15 +134,22 @@ and the guarantees.
 
 - The domain defines deliveries, receipts and signature checks. It never sees a
   header or an event: the adapters translate those, including the `sha256=`
-  text form of a signature.
+  text form of a signature and the receipt in a path.
 - `RelayService` accepts and acknowledges deliveries. A storage failure during
-  either stops the relay.
+  either stops the relay. Whoever supplies its receipts must not repeat one,
+  because the queue does not check.
 - `Subscription` releases deliveries in order. Only
   `RelayService::take_over_stream` creates one, and doing so ends the previous
-  stream.
+  stream. A failed read is an error, not the end of the stream.
 - `Lifecycle` holds the status. `record_failure` and `stop` are the only
-  commands that change it. A query such as `RelayService::depth` returns its
-  error, and the caller decides whether to record it. `/metrics` does.
+  commands that change it.
+- `RelayService::depth` is a query, and its failure stops nothing.
+  `RelayService::check_storage` measures the queue too, but is a command that
+  stops the relay on failure. `/metrics` uses it.
+
+An operation whose failure must stop the relay goes through
+`RelayService::run_or_stop`. It records the failure in the blocking task,
+because the request that started the task may have gone.
 
 [The repository layout](repository-layout.md#path-responsibilities) lists where
 each part lives.

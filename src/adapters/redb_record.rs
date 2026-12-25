@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::signature_text;
+use super::signature_text::{self, MalformedSignature};
 use crate::{
-    domain::{Delivery, DeliveryMetadata, GithubMetadata, SignatureError},
+    domain::{Delivery, DeliveryMetadata, GithubMetadata},
     queue::QueueError,
 };
 
@@ -48,7 +48,7 @@ impl From<DeliveryMetadata> for StoredMetadata {
             received_at: metadata.received_at,
             delivery_id: github.delivery_id,
             event: github.event,
-            signature_256: signature_text::write(&github.signature),
+            signature_256: signature_text::write(github.signature),
             content_type: github.content_type,
             hook_id: github.hook_id,
             installation_target_id: github.installation_target_id,
@@ -58,7 +58,7 @@ impl From<DeliveryMetadata> for StoredMetadata {
 }
 
 impl TryFrom<StoredMetadata> for DeliveryMetadata {
-    type Error = SignatureError;
+    type Error = MalformedSignature;
 
     fn try_from(stored: StoredMetadata) -> Result<Self, Self::Error> {
         Ok(Self {

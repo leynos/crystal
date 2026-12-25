@@ -56,15 +56,11 @@ impl Store {
         Ok(outcome)
     }
 
-    /// Reads the oldest delivery, and changes nothing.
-    pub(super) async fn head(&self) -> Result<Option<Delivery>, QueueError> {
-        self.run(|store| store.0.queue.head()).await
-    }
+    /// Reads the oldest delivery. This blocks, so call it within [`Store::run`].
+    pub(super) fn head(&self) -> Result<Option<Delivery>, QueueError> { self.0.queue.head() }
 
-    /// Measures the queue, and changes nothing.
-    pub(super) async fn depth(&self) -> Result<QueueDepth, QueueError> {
-        self.run(|store| store.0.queue.depth()).await
-    }
+    /// Measures the queue. This blocks, so call it within [`Store::run`].
+    pub(super) fn depth(&self) -> Result<QueueDepth, QueueError> { self.0.queue.depth() }
 
     /// Runs an operation away from the async executor.
     ///

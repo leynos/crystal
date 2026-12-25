@@ -6,7 +6,12 @@ use axum::{
 };
 use serde::Serialize;
 
-use crate::{domain::SignatureError, queue::QueueError, service::AcceptError};
+use crate::{
+    adapters::signature_text::MalformedSignature,
+    domain::SignatureError,
+    queue::QueueError,
+    service::AcceptError,
+};
 
 /// A refusal with a stable, machine-readable code.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -83,6 +88,10 @@ impl From<QueueError> for Problem {
 
 impl From<SignatureError> for Problem {
     fn from(_: SignatureError) -> Self { Self::InvalidSignature }
+}
+
+impl From<MalformedSignature> for Problem {
+    fn from(_: MalformedSignature) -> Self { Self::InvalidSignature }
 }
 
 impl From<AcceptError> for Problem {

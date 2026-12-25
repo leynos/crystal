@@ -18,6 +18,7 @@ use futures_util::{Stream, stream};
 use metrics_exporter_prometheus::PrometheusHandle;
 use serde::Serialize;
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use super::problem::Problem;
 use crate::{
@@ -84,7 +85,7 @@ impl<'a> From<&'a Delivery> for Payload<'a> {
             received_at: *received_at,
             delivery_id: &github.delivery_id,
             event: &github.event,
-            signature_256: signature_text::write(&github.signature),
+            signature_256: signature_text::write(github.signature),
             content_type: github.content_type.as_deref(),
             hook_id: github.hook_id.as_deref(),
             installation_target_id: github.installation_target_id.as_deref(),
@@ -119,9 +120,13 @@ async fn events(State(service): State<RelayService>) -> Response {
     ([(header::CACHE_CONTROL, "no-store")], body).into_response()
 }
 
+/// Encodes each item, and ends when there is no more to send.
+///
+/// A client sees a storage failure as the end of its stream. The lifecycle has
+/// already logged it.
 fn event_stream(active: ActiveStream) -> impl Stream<Item = Result<Event, Infallible>> {
     stream::unfold(active, |mut stream| async move {
-        let item = stream.0.next().await?;
+        let item = stream.0.next().await.ok()??;
         Some((Ok(encode(&item)?), stream))
     })
 }
@@ -148,7 +153,9 @@ async fn acknowledge(
     State(service): State<RelayService>,
     Path(text): Path<String>,
 ) -> Result<StatusCode, Problem> {
-    let receipt = ReceiptId::parse(&text).ok_or(Problem::InvalidReceipt)?;
+    let receipt = Uuid::parse_str(&text)
+        .map(ReceiptId::from)
+        .map_err(|_| Problem::InvalidReceipt)?;
     let outcome = service.acknowledge(receipt).await?;
     let (label, response) = match outcome {
         AckOutcome::Removed => ("removed", Ok(StatusCode::NO_CONTENT)),
@@ -160,16 +167,12 @@ async fn acknowledge(
     response
 }
 
-/// Renders every metric, after measuring the queue.
+/// Renders every metric, after checking and measuring the queue.
 ///
-/// An unreadable queue stops the relay. A restart may repair storage before
-/// GitHub sends the next delivery.
+/// The check stops the relay when the queue is unreadable. A restart may repair
+/// storage before GitHub sends the next delivery.
 async fn render_metrics(State(metrics): State<Metrics>) -> Result<String, Problem> {
-    let depth = metrics
-        .service
-        .depth()
-        .await
-        .inspect_err(|error| metrics.service.lifecycle().record_failure(error))?;
+    let depth = metrics.service.check_storage().await?;
     record_depth(&depth, metrics.service.now());
     Ok(metrics.handle.render())
 }

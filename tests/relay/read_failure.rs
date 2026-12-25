@@ -18,7 +18,7 @@ use tower::ServiceExt;
 use crate::support::{Relay, TestResult};
 
 /// A queue that can be neither read nor acknowledged.
-struct BrokenQueue;
+pub struct BrokenQueue;
 
 impl DeliveryQueue for BrokenQueue {
     fn enqueue(&self, _: &Delivery) -> Result<(), QueueError> { Ok(()) }
@@ -37,12 +37,13 @@ fn failure() -> QueueError {
 fn relay() -> TestResult<Relay> { Relay::over(BrokenQueue, IngressLimits::default()) }
 
 #[tokio::test]
-async fn failed_depth_leaves_the_decision_to_its_caller() {
+async fn failed_depth_does_not_stop_the_relay() {
     let relay = relay().expect("the relay starts");
-    let error = relay.service.depth().await.expect_err("the read fails");
+    relay.service.depth().await.expect_err("the read fails");
     let lifecycle = relay.service.lifecycle();
     assert_eq!(lifecycle.status(), Status::Running, "a query stops nothing");
-    lifecycle.record_failure(&error);
+    let checked = relay.service.check_storage().await;
+    checked.expect_err("the check fails");
     assert_eq!(lifecycle.status(), Status::Failed, "the command does");
     lifecycle.stop();
     assert_eq!(lifecycle.status(), Status::Failed, "a failure is kept");
@@ -83,6 +84,16 @@ async fn failed_metrics_request_stops_the_relay() {
         Status::Failed,
         "a restart is needed"
     );
+}
+
+#[tokio::test]
+async fn failed_head_is_distinct_from_the_end_of_the_stream() {
+    let relay = relay().expect("the relay starts");
+    let mut stream = relay.service.take_over_stream();
+    let error = stream.next().await.expect_err("the read fails");
+    assert!(matches!(error, QueueError::Storage(_)), "found {error:?}");
+    let end = stream.next().await.expect("nothing more is read");
+    assert_eq!(end, None, "the stream has ended");
 }
 
 #[tokio::test]

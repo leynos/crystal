@@ -212,9 +212,14 @@ _Table 3: Failures and their effects._
 
 Exiting on a storage error is deliberate. After an input/output error redb
 refuses further work until the database is reopened, and a restart reopens it
-through the same recovery path as a crash. A failed read has the same effect,
-even one made for `/metrics`: an idle relay then restarts before GitHub's next
-delivery, not because of it.
+through the same recovery path as a crash. A failed read of the head has the
+same effect, and `/metrics` checks storage on purpose: an idle relay then
+restarts before GitHub's next delivery, not because of it. The failure counts
+even if the client that caused the read has gone.
+
+`GET /metrics` and `GET /v1/events` are therefore deliberate exceptions to the
+rule that a `GET` changes nothing. The first can stop a relay whose storage has
+failed, and the second ends the previous stream.
 
 Shutdown is bounded too. Connections have 10 seconds to finish, and storage
 work has 5 more. A commit abandoned then has not been acknowledged.

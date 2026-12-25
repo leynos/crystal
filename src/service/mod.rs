@@ -54,7 +54,8 @@ pub struct RelayService {
 impl RelayService {
     /// Creates a service over `queue`.
     ///
-    /// `now` supplies the time. `new_receipt` must never repeat a receipt.
+    /// `now` supplies the time. The caller must supply a `new_receipt` that does
+    /// not repeat a receipt, because the queue does not check for one.
     pub fn new(
         queue: impl DeliveryQueue,
         secret: WebhookSecret,
@@ -92,7 +93,8 @@ impl RelayService {
             github,
         };
         let delivery = Delivery { metadata, body };
-        self.change(move |store| store.enqueue(&delivery)).await?;
+        self.run_or_stop(move |store| store.enqueue(&delivery))
+            .await?;
         Ok(receipt)
     }
 
@@ -102,7 +104,8 @@ impl RelayService {
     ///
     /// Fails when storage is unusable, which stops the relay.
     pub async fn acknowledge(&self, receipt: ReceiptId) -> Result<AckOutcome, QueueError> {
-        self.change(move |store| store.acknowledge(receipt)).await
+        self.run_or_stop(move |store| store.acknowledge(receipt))
+            .await
     }
 
     /// Opens a stream and ends the one that was open before.
@@ -113,9 +116,21 @@ impl RelayService {
     ///
     /// # Errors
     ///
-    /// Fails when storage is unusable. The caller decides whether that should
-    /// stop the relay; see [`Lifecycle::record_failure`].
-    pub async fn depth(&self) -> Result<QueueDepth, QueueError> { self.store.depth().await }
+    /// Fails when storage is unusable, which does not stop the relay. Use
+    /// [`RelayService::check_storage`] when it should.
+    pub async fn depth(&self) -> Result<QueueDepth, QueueError> {
+        self.store.run(Store::depth).await
+    }
+
+    /// Measures the queue to find out whether storage still works.
+    ///
+    /// # Errors
+    ///
+    /// Fails when storage is unusable, which stops the relay even if the
+    /// returned future has been dropped.
+    pub async fn check_storage(&self) -> Result<QueueDepth, QueueError> {
+        self.run_or_stop(Store::depth).await
+    }
 
     /// Returns the time by the relay's clock.
     #[must_use]
@@ -125,8 +140,8 @@ impl RelayService {
     #[must_use]
     pub const fn lifecycle(&self) -> &Lifecycle { &self.lifecycle }
 
-    /// Changes the queue, and stops the relay if storage fails.
-    async fn change<T: Send + 'static>(
+    /// Uses the queue, and stops the relay if storage fails.
+    async fn run_or_stop<T: Send + 'static>(
         &self,
         operation: impl FnOnce(&Store) -> Result<T, QueueError> + Send + 'static,
     ) -> Result<T, QueueError> {

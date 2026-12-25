@@ -5,18 +5,24 @@ use std::{
     time::Duration,
 };
 
-use axum::http::StatusCode;
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+};
 use crystal::{
-    adapters::{http::IngressLimits, redb_queue::RedbQueue},
+    adapters::http::IngressLimits,
     domain::{Delivery, ReceiptId},
     queue::{AckOutcome, DeliveryQueue, QueueDepth, QueueError},
     service::{RelayService, Status, StreamItem},
 };
+use http_body_util::BodyExt;
 use rstest::rstest;
 use tokio::{sync::Notify, time::timeout};
+use tower::ServiceExt;
 
 use crate::{
     power_loss::PowerLossDisk,
+    read_failure::BrokenQueue,
     support::{AMPLE, Relay, TestResult, open},
 };
 
@@ -62,13 +68,13 @@ impl Gate {
     }
 }
 
-/// A real queue whose reads of the head and commits pass a gate.
-struct GatedQueue {
-    queue: RedbQueue,
+/// A queue whose reads and commits pass a gate.
+struct GatedQueue<Q> {
+    queue: Q,
     gate: Arc<Gate>,
 }
 
-impl DeliveryQueue for GatedQueue {
+impl<Q: DeliveryQueue> DeliveryQueue for GatedQueue<Q> {
     fn enqueue(&self, delivery: &Delivery) -> Result<(), QueueError> {
         self.gate.pass();
         self.queue.enqueue(delivery)
@@ -84,7 +90,10 @@ impl DeliveryQueue for GatedQueue {
         self.queue.acknowledge(receipt)
     }
 
-    fn depth(&self) -> Result<QueueDepth, QueueError> { self.queue.depth() }
+    fn depth(&self) -> Result<QueueDepth, QueueError> {
+        self.gate.pass();
+        self.queue.depth()
+    }
 }
 
 /// Starts a relay whose memory budget fits exactly one `BODY`.
@@ -158,6 +167,46 @@ async fn commit_that_fails_after_its_request_stops_the_relay() {
     assert_eq!(lifecycle.status(), Status::Failed, "a restart is needed");
 }
 
+#[rstest]
+#[case::stream("/v1/events")]
+#[case::metrics("/metrics")]
+#[tokio::test]
+async fn read_that_fails_after_its_request_stops_the_relay(#[case] path: &str) {
+    let gate = Arc::new(Gate::default());
+    let queue = GatedQueue {
+        queue: BrokenQueue,
+        gate: Arc::clone(&gate),
+    };
+    let relay = Relay::over(queue, IngressLimits::default()).expect("the relay starts");
+    gate.close();
+    let request = Request::get(path)
+        .body(Body::empty())
+        .expect("the request is valid");
+    let answer = relay.consumer.clone().oneshot(request);
+    let client = tokio::spawn(async move {
+        let response = answer.await.expect("the router answers");
+        response.into_body().collect().await
+    });
+    timeout(PATIENCE, gate.reached.notified())
+        .await
+        .expect("the read starts");
+
+    client.abort();
+    let ended = client.await.expect_err("the client does not finish");
+    assert!(ended.is_cancelled(), "the client leaves during the read");
+    let lifecycle = relay.service.lifecycle();
+    assert_eq!(
+        lifecycle.status(),
+        Status::Running,
+        "nothing has failed yet"
+    );
+    gate.open();
+    timeout(PATIENCE, lifecycle.stopped())
+        .await
+        .expect("the failure is noticed although nobody waits for it");
+    assert_eq!(lifecycle.status(), Status::Failed, "a restart is needed");
+}
+
 /// Something that ends a stream.
 #[derive(Clone, Copy, Debug)]
 enum Ending {
@@ -196,7 +245,8 @@ async fn stream_ended_during_a_read_sends_nothing_more(
 
     let item = timeout(PATIENCE, reading).await.expect("the read ends");
     assert_eq!(
-        item.expect("the stream does not panic"),
+        item.expect("the stream does not panic")
+            .expect("storage works"),
         expected,
         "{ending:?} takes effect before the delivery is sent"
     );

@@ -1,8 +1,11 @@
-//! Signatures checked without HTTP, and the two text forms at its boundary.
+//! Signatures checked without HTTP, and their text form at its boundary.
 
 use axum::http::{HeaderValue, StatusCode};
 use crystal::{
-    adapters::http::IngressLimits,
+    adapters::{
+        http::IngressLimits,
+        signature_text::{self, MalformedSignature},
+    },
     domain::{Signature, SignatureError, WebhookSecret},
 };
 use proptest::prelude::*;
@@ -14,12 +17,12 @@ use crate::support::{AMPLE, Relay, signed_request};
 /// The example published in GitHub's webhook documentation.
 const SECRET: &[u8] = b"It's a Secret to Everybody";
 const BODY: &[u8] = b"Hello, World!";
-const DIGEST: &str = "757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17";
+const SIGNATURE: &str = "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17";
 
 #[test]
 fn published_example_is_accepted_and_a_changed_body_is_not() {
     let secret = WebhookSecret::new(SECRET).expect("the secret is usable");
-    let signature = Signature::from_hex(DIGEST).expect("the digest is well formed");
+    let signature = signature_text::parse(SIGNATURE).expect("the text is well formed");
     assert_eq!(secret.verify(BODY, &signature), Ok(()), "the body matches");
     assert_eq!(
         secret.verify(b"Hello, World?", &signature),
@@ -30,30 +33,29 @@ fn published_example_is_accepted_and_a_changed_body_is_not() {
 
 #[rstest]
 #[case::empty("")]
-#[case::short("7107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17")]
-#[case::long("757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e1700")]
-#[case::not_hexadecimal("g57107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17")]
-#[case::transport_prefix("sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17")]
-fn other_digests_are_malformed(#[case] digits: &str) {
+#[case::prefix_only("sha256=")]
+#[case::short("sha256=7107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17")]
+#[case::long("sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e1700")]
+#[case::not_hexadecimal("sha256=g57107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17")]
+#[case::no_prefix("757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17")]
+#[case::other_algorithm("sha512=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17")]
+fn other_text_is_malformed(#[case] text: &str) {
     assert_eq!(
-        Signature::from_hex(digits),
-        Err(SignatureError::Malformed),
-        "{digits:?} is not a digest"
+        signature_text::parse(text),
+        Err(MalformedSignature),
+        "{text:?} is not a signature"
     );
 }
 
 proptest! {
     #[test]
-    fn digest_text_round_trips(digest in any::<[u8; 32]>()) {
+    fn signature_text_round_trips(digest in any::<[u8; 32]>()) {
         let signature = Signature::from(digest);
-        let text = signature.to_string();
+        let text = signature_text::write(signature);
         prop_assert_eq!(&text, &text.to_lowercase(), "the text form is lower case");
-        prop_assert_eq!(Signature::from_hex(&text), Ok(signature), "lower case is read");
-        prop_assert_eq!(
-            Signature::from_hex(&text.to_uppercase()),
-            Ok(signature),
-            "upper case is read"
-        );
+        prop_assert_eq!(signature_text::parse(&text), Ok(signature), "lower case is read");
+        let upper = text.to_uppercase().replace("SHA256=", "sha256=");
+        prop_assert_eq!(signature_text::parse(&upper), Ok(signature), "upper case is read");
     }
 }
 

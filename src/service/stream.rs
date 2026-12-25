@@ -2,7 +2,11 @@
 
 use tokio::sync::watch;
 
-use super::{RelayService, Status, store::Changes};
+use super::{
+    RelayService,
+    Status,
+    store::{Changes, Store},
+};
 use crate::{
     domain::{Delivery, ReceiptId},
     queue::QueueError,
@@ -74,33 +78,37 @@ impl Subscription {
     /// Waits for the next item, or returns `None` once the stream has ended.
     ///
     /// The next delivery follows only after the previous one is acknowledged.
-    /// Dropping the returned future loses nothing. A failed read stops the
-    /// relay, because this stream could never continue.
-    pub async fn next(&mut self) -> Option<StreamItem> {
+    /// Dropping the returned future loses nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails when storage is unusable, which ends this stream and stops the
+    /// relay, even if the returned future has been dropped.
+    pub async fn next(&mut self) -> Result<Option<StreamItem>, QueueError> {
         while !self.is_finished {
             // Marking the changes as seen before reading the queue means that a
             // change made during the read wakes the wait below.
             let seen = *self.changes.borrow_and_update();
-            let read = self.next_delivery(seen.acknowledged).await;
-            if let Err(error) = &read {
-                self.service.lifecycle.record_failure(error);
-            }
+            let read = self
+                .next_delivery(seen.acknowledged)
+                .await
+                .inspect_err(|_| self.is_finished = true)?;
             // The relay can stop, or another stream take over, during the read.
             let status = *self.status.borrow_and_update();
             let active = *self.active.borrow_and_update();
-            if status != Status::Running || read.is_err() {
+            if status != Status::Running {
                 self.is_finished = true;
             } else if active != self.number {
                 self.is_finished = true;
                 tracing::info!("stream superseded");
-                return Some(StreamItem::Superseded);
-            } else if let Ok(Some(delivery)) = read {
-                return Some(StreamItem::Delivery(Box::new(delivery)));
+                return Ok(Some(StreamItem::Superseded));
+            } else if let Some(delivery) = read {
+                return Ok(Some(StreamItem::Delivery(Box::new(delivery))));
             } else {
                 self.changed().await;
             }
         }
-        None
+        Ok(None)
     }
 
     /// Waits for anything that could give the stream something to do.
@@ -118,7 +126,7 @@ impl Subscription {
         if previous.is_some_and(|sent| sent.acknowledged == acknowledged) {
             return Ok(None);
         }
-        let Some(delivery) = self.service.store.head().await? else {
+        let Some(delivery) = self.service.run_or_stop(Store::head).await? else {
             return Ok(None);
         };
         let receipt = delivery.receipt();

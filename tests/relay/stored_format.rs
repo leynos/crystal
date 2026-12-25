@@ -1,12 +1,14 @@
 //! The database's layout, which outlives any one version of the program.
 
 use crystal::{
-    domain::{Delivery, DeliveryMetadata, GithubMetadata, ReceiptId, Signature},
+    adapters::signature_text,
+    domain::{Delivery, DeliveryMetadata, GithubMetadata, ReceiptId},
     queue::{DeliveryQueue, QueueError},
 };
 use redb::{Database, TableDefinition};
 use rstest::rstest;
 use time::macros::datetime;
+use uuid::uuid;
 
 use crate::{
     power_loss::PowerLossDisk,
@@ -47,14 +49,13 @@ fn version_1_records_stay_readable() {
     let queue = open(disk, AMPLE).expect("the queue opens");
     let expected = Delivery {
         metadata: DeliveryMetadata {
-            receipt_id: ReceiptId::parse("7f0c2f0e-6d0b-4c1c-9a3a-0b8f2c6f4f55")
-                .expect("the receipt is valid"),
+            receipt_id: ReceiptId::from(uuid!("7f0c2f0e-6d0b-4c1c-9a3a-0b8f2c6f4f55")),
             received_at: datetime!(2026-01-02 03:04:05 UTC),
             github: GithubMetadata {
                 delivery_id: "guid".to_owned(),
                 event: "push".to_owned(),
-                signature: Signature::from_hex(
-                    "757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17",
+                signature: signature_text::parse(
+                    "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17",
                 )
                 .expect("the digest is well formed"),
                 content_type: None,

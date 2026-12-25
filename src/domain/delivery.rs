@@ -12,30 +12,19 @@ use super::Signature;
 ///
 /// ```
 /// use crystal::domain::ReceiptId;
+/// use uuid::Uuid;
 ///
-/// let receipt = ReceiptId::random();
-/// assert_eq!(
-///     ReceiptId::parse(&receipt.to_string()),
-///     Some(receipt),
-///     "text form round-trips"
-/// );
-/// assert_eq!(
-///     ReceiptId::parse("not-a-receipt"),
-///     None,
-///     "other text is refused"
-/// );
+/// let value = Uuid::from_u128(1);
+/// let receipt = ReceiptId::from(value);
+/// assert_eq!(Uuid::from(receipt), value, "the value is kept");
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct ReceiptId(Uuid);
 
 impl ReceiptId {
-    /// Creates a receipt that no earlier delivery has used.
+    /// Creates a receipt from a random UUID, so a repeat is not a practical risk.
     #[must_use]
     pub fn random() -> Self { Self(Uuid::new_v4()) }
-
-    /// Reads a receipt from its text form.
-    #[must_use]
-    pub fn parse(text: &str) -> Option<Self> { Uuid::parse_str(text).ok().map(Self) }
 }
 
 impl From<Uuid> for ReceiptId {

@@ -3,4 +3,4 @@
 pub mod http;
 pub mod redb_queue;
 mod redb_record;
-mod signature_text;
+pub mod signature_text;
