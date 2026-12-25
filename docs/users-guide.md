@@ -31,7 +31,8 @@ The [OpenAPI description](../openapi/crystal.yaml) defines the interface. A
 consumer follows these steps:
 
 1. Open `GET /v1/events` and read events as they arrive.
-2. Decode `body_base64` and check it against `signature_256`.
+2. Decode `body_base64` and check it against `signature_256`, using the webhook
+   secret.
 3. Store or process the delivery, ignoring a `receipt_id` seen before.
 4. Send `POST /v1/receipts/{receipt_id}/ack`. The next event follows.
 

@@ -77,8 +77,14 @@ curl --cert secrets/consumer.pem --key secrets/consumer.key \
   https://relay.example.com:8443/metrics
 ```
 
-Then move `secrets/consumer.key` to the consumer. The controller does not need
-it again.
+Then give the consumer three files over a secure channel:
+
+- `secrets/consumer.key`, which identifies the consumer. Move it, because the
+  controller does not need it again.
+- `secrets/consumer.pem`, its certificate. Copy it, because the playbook reads
+  it on every run.
+- `secrets/webhook-secret`, with which the consumer checks `signature_256`. Copy
+  it, because the playbook reads it on every run.
 
 ## Later changes
 
@@ -90,9 +96,11 @@ Running the playbook again applies changed settings and changes nothing else.
   `relay_host_client_certificates`, run the playbook, switch the consumer, then
   remove the old one and run it again. Removing a certificate from the list
   revokes it.
-- **Webhook secret:** Change it in GitHub and in `webhook-secret`, then run the
-  playbook. The relay rejects deliveries signed with the other secret in
-  between, so redeliver those from GitHub.
+- **Webhook secret:** Let the consumer empty the queue. Change the secret in
+  GitHub and in `webhook-secret`, run the playbook, then give the consumer the
+  new secret. The relay rejects deliveries signed with the other secret in
+  between, so redeliver those from GitHub. A delivery still queued from before
+  the change carries a signature made with the old secret.
 - **SSH networks:** Adding a network opens it. Removing one does not close it;
   delete its rule from the security group in Scaleway.
 
