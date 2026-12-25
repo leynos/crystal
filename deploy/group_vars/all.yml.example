@@ -1,0 +1,11 @@
+---
+# Copy to all.yml, which Git ignores, and replace every value.
+# Export the API key's secret as SCW_SECRET_KEY instead of writing it here.
+scaleway_host_project: 00000000-0000-0000-0000-000000000000
+scaleway_host_ssh_sources: [203.0.113.10/32]
+
+relay_host_name: relay.example.com
+relay_host_binary: "{{ playbook_dir }}/../target/release/crystal"
+relay_host_client_ca: "{{ playbook_dir }}/secrets/client-ca.pem"
+relay_host_client_certificates: ["{{ playbook_dir }}/secrets/consumer.pem"]
+relay_host_webhook_secret: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/secrets/webhook-secret') }}"

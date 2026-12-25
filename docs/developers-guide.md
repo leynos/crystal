@@ -126,6 +126,69 @@ Rendered CI installs `rust-analyzer` with `rustup component add rust-analyzer`
 after the toolchain is available, so editors and agents use the same pinned
 compiler as the build.
 
+### Relay architecture
+
+Dependencies point inwards. The domain, service and queue port must not import
+axum or redb. [The design](crystal-design.md#4-architecture) gives the reasons
+and the guarantees.
+
+- The domain defines deliveries, receipts and signature checks. It never sees a
+  header or an event: the adapters translate those, including the `sha256=`
+  text form of a signature and the receipt in a path.
+- `RelayService` accepts and acknowledges deliveries. A storage failure during
+  either stops the relay. Whoever supplies its receipts must not repeat one,
+  because the queue does not check.
+- `Subscription` releases deliveries in order. Only
+  `RelayService::take_over_stream` creates one, and doing so ends the previous
+  stream. A failed read is an error, not the end of the stream.
+- `Lifecycle` holds the status. `record_failure` and `stop` are the only
+  commands that change it.
+- `RelayService::depth` is a query, and its failure stops nothing.
+  `RelayService::check_storage` measures the queue too, but is a command that
+  stops the relay on failure. `/metrics` uses it.
+
+An operation whose failure must stop the relay goes through
+`RelayService::run_or_stop`. It records the failure in the blocking task,
+because the request that started the task may have gone.
+
+[The repository layout](repository-layout.md#path-responsibilities) lists where
+each part lives.
+
+A change to the stored layout in `redb_record.rs` needs a new record version,
+because existing queues must stay readable.
+
+### Relay tests
+
+The tests in `tests/relay/` use only public interfaces.
+
+- `support.rs` builds a `Relay`, which is both routers over one service, and
+  sends signed deliveries. Start here for a new HTTP test.
+- `power_loss.rs` provides `PowerLossDisk`, a redb backend that can fail after a
+  number of operations and drop any subset of unsynced writes. Pass one to
+  `Relay::on_disk` or `open` to test a storage failure.
+- `queue_model.rs` compares the queue with an in-memory list over random steps.
+  A new queue operation needs a `Step` there.
+- `stalled.rs` holds storage operations back with a `Gate`, for behaviour that
+  depends on a request ending before its commit.
+- `binary.rs` starts the built program.
+
+### Deployment tests
+
+`make lint-deploy` runs `ansible-lint` over `deploy/`, and `make test-deploy`
+builds a release binary and tests both roles with Molecule. They need `uv` and
+rootless Podman, and are not part of `make all`. Continuous integration (CI)
+runs both in the `deploy-test` job.
+
+- `scaleway_host` runs against `fake_scaleway.py`, which keeps Scaleway's
+  resources in memory and records each change. The Ansible modules can call only
+  `api.scaleway.com`, so the container resolves that name to itself and trusts
+  the fake's certificate.
+- `relay_host` runs the real binary behind the real Caddy. `check_relay.py`
+  then acts as GitHub and as the consumer. A `tmpfs` mount stands in for the
+  volume, so mounting is not tested. Formatting is tested on a sparse file.
+
+For one role, run `make test-deploy-relay_host`.
+
 ### Workflow contracts
 
 `make test-workflow-contracts` runs the pinned shared CV-005 checker over the

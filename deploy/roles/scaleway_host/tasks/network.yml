@@ -1,0 +1,38 @@
+---
+- name: Provide the security group
+  community.general.scaleway_security_group:
+    api_token: "{{ scaleway_host_token }}"
+    region: "{{ scaleway_host_region }}"
+    project: "{{ scaleway_host_project }}"
+    query_parameters:
+      project: "{{ scaleway_host_project }}"
+    name: "{{ scaleway_host_name }}"
+    description: Webhook relay
+    stateful: true
+    inbound_default_policy: drop
+    outbound_default_policy: accept
+  register: scaleway_host_group
+
+# The module returns an existing group without comparing its settings.
+- name: Refuse a security group that admits traffic by default
+  ansible.builtin.assert:
+    that: scaleway_host_group.scaleway_security_group.inbound_default_policy | default('drop') == 'drop'
+    fail_msg: >-
+      The security group {{ scaleway_host_name }} already exists and accepts
+      inbound traffic by default. Set its inbound policy to drop, or choose
+      another scaleway_host_name.
+    quiet: true
+
+- name: Admit web traffic from anywhere and SSH from the listed networks
+  community.general.scaleway_security_group_rule:
+    api_token: "{{ scaleway_host_token }}"
+    region: "{{ scaleway_host_region }}"
+    security_group: "{{ scaleway_host_group.scaleway_security_group.id }}"
+    protocol: TCP
+    direction: inbound
+    action: accept
+    port: "{{ item.0 }}"
+    ip_range: "{{ item.1 }}"
+  loop: >-
+    {{ (scaleway_host_public_ports | product(['0.0.0.0/0']) | list)
+       + ([22] | product(scaleway_host_ssh_sources) | list) }}

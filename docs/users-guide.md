@@ -1,7 +1,61 @@
 # User Guide
 
-This guide explains how to use the generated project after rendering it from
-the template.
+## Running the relay
+
+The relay is one program, `crystal`, configured by environment variables that
+it reads once at startup.
+
+| Variable                      | Default          | Meaning                               |
+| ----------------------------- | ---------------- | ------------------------------------- |
+| `CRYSTAL_DATABASE`            | Required         | Path of the queue database            |
+| `CRYSTAL_WEBHOOK_SECRET_FILE` | Required         | File holding the GitHub secret        |
+| `CRYSTAL_INGRESS_ADDRESS`     | `127.0.0.1:8080` | Listener for GitHub's deliveries      |
+| `CRYSTAL_CONSUMER_ADDRESS`    | `127.0.0.1:8081` | Listener for the consumer and metrics |
+| `CRYSTAL_MAX_DELIVERIES`      | `10000`          | Most deliveries held at once          |
+| `CRYSTAL_MAX_BYTES`           | `2147483648`     | Most record bytes held at once        |
+| `RUST_LOG`                    | `info`           | Log filter; logs go to standard error |
+
+The relay does not authenticate consumers. A reverse proxy must require a
+client certificate before it forwards anything to the consumer listener, so the
+relay refuses to start when either address is not a loopback address.
+
+The [deployment guide](deployment-guide.md) sets this up on a Scaleway instance.
+
+`SIGTERM` and `SIGINT` end open streams and let requests finish. The program
+exits with an error after a storage failure and must be restarted by a
+supervisor.
+
+## Consuming deliveries
+
+The [OpenAPI description](../openapi/crystal.yaml) defines the interface. A
+consumer follows these steps:
+
+1. Open `GET /v1/events` and read events as they arrive.
+2. Decode `body_base64` and check it against `signature_256`, using the webhook
+   secret.
+3. Store or process the delivery, ignoring a `receipt_id` seen before.
+4. Send `POST /v1/receipts/{receipt_id}/ack`. The next event follows.
+
+After a lost connection, reconnect; an unacknowledged event is sent again with
+the same receipt. After a `superseded` event, do not reconnect, because another
+stream has taken over.
+
+An event that is never acknowledged stops the queue. Acknowledge deliveries
+that cannot be processed after recording them elsewhere.
+
+## Metrics
+
+`GET /metrics` on the consumer listener serves Prometheus metrics:
+
+| Metric                              | Meaning                                               |
+| ----------------------------------- | ----------------------------------------------------- |
+| `crystal_queue_deliveries`          | Deliveries waiting                                    |
+| `crystal_queue_bytes`               | Size of their records                                 |
+| `crystal_queue_oldest_age_seconds`  | Age of the oldest; growth means the consumer is stuck |
+| `crystal_deliveries_accepted_total` | Deliveries stored                                     |
+| `crystal_deliveries_rejected_total` | Deliveries refused, by `reason`                       |
+| `crystal_acknowledgements_total`    | Receipts handled, by `outcome`                        |
+| `crystal_streams_active`            | Open event streams                                    |
 
 ## First Steps After Rendering
 

@@ -46,6 +46,22 @@ updates:
       default-days: 7
       semver-major-days: 14
 
+  # The deployment's Ansible and Molecule versions.
+  - package-ecosystem: "uv"
+    directory: "/deploy/molecule"
+    groups:
+      minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    open-pull-requests-limit: 5
+    schedule:
+      interval: "daily"
+    cooldown:
+      default-days: 7
+
   # Keep the pinned Rust toolchain current. The toolchain file selects the
   # nightly the project builds with, so its updates follow the same policy.
   - package-ecosystem: "rust-toolchain"

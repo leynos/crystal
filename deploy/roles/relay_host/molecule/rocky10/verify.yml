@@ -1,0 +1,56 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Create a directory for the test's certificates
+      ansible.builtin.file:
+        path: /root/certificates
+        state: directory
+        mode: "0700"
+
+    - name: Copy the test's certificates
+      ansible.builtin.unarchive:
+        src: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/certificates/clients.tar"
+        dest: /root/certificates
+
+    - name: Exercise the relay through Caddy
+      ansible.builtin.script:
+        cmd: files/check_relay.py
+        executable: /usr/bin/python3
+      changed_when: true
+
+    - name: Read the service's environment and logs
+      ansible.builtin.shell:
+        cmd: >-
+          tr '\0' '\n' < /proc/$(systemctl show -P MainPID crystal)/environ;
+          systemctl cat crystal; journalctl -u crystal -u caddy --no-pager
+      changed_when: false
+      register: relay_host_exposed
+
+    - name: Check that the secret is not exposed
+      ansible.builtin.assert:
+        that: "'molecule-secret' not in relay_host_exposed.stdout"
+        quiet: true
+
+    # A sparse file stands in for the volume, which a container cannot attach.
+    - name: Check how volumes are formatted
+      ansible.builtin.include_tasks: tasks/verify-format.yml
+
+    - name: Stop the relay
+      ansible.builtin.systemd_service:
+        name: crystal.service
+        state: stopped
+
+    - name: Unmount its volume
+      ansible.posix.mount:
+        path: /srv/crystal
+        state: unmounted
+
+    - name: Try to start the relay without its volume
+      ansible.builtin.systemd_service:
+        name: crystal.service
+        state: started
+      register: relay_host_unmounted
+      failed_when: "'Assertion failed' not in relay_host_unmounted.msg | default('')"

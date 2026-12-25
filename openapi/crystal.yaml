@@ -1,0 +1,357 @@
+---
+openapi: 3.2.0
+info:
+  title: Crystal webhook relay
+  version: 0.1.0
+  summary: Durable relay for GitHub webhook deliveries.
+  description: |
+    **Draft.** Paths and fields may change until the first tagged release.
+
+    GitHub posts signed deliveries to the public origin. One authorized
+    consumer reads them from the consumer origin over Server-Sent Events and
+    acknowledges each one.
+
+    ## Consumer algorithm
+
+    1. Open `GET /v1/events` with a client certificate.
+    2. On a `webhook` event, verify `signature_256` over the decoded body, then
+       process the delivery or store it durably.
+    3. Send `POST /v1/receipts/{receipt_id}/ack`. The next event follows on the
+       same stream.
+    4. If the connection drops, reconnect. The unacknowledged event is sent
+       again with the same receipt.
+
+    ## Guarantees
+
+    - Delivery is at least once and in acceptance order.
+    - At most one event is outstanding. The relay sends nothing further until
+      that event is acknowledged, and never expires an unacknowledged event.
+    - A receipt identifies one accepted delivery and survives reconnects and
+      restarts. Deduplicate relay retransmissions on `receipt_id`.
+    - `delivery_id` is GitHub's identifier. A redelivery requested through
+      GitHub reuses it and receives a new receipt.
+  license:
+    name: ISC
+    identifier: ISC
+servers:
+  - url: https://{host}:8443
+    description: Consumer origin. Requires an allowlisted client certificate.
+    variables:
+      host:
+        default: relay.example.com
+tags:
+  - name: consumer
+    description: Reading and acknowledging deliveries.
+  - name: ingress
+    description: Receiving deliveries from GitHub.
+  - name: operations
+    description: Health and metrics.
+security:
+  - clientCertificate: []
+paths:
+  /v1/events:
+    get:
+      operationId: streamEvents
+      tags: [consumer]
+      summary: Stream deliveries
+      description: |
+        Sends the oldest unacknowledged delivery, then each later delivery once
+        its predecessor is acknowledged. The stream stays open when the queue
+        is empty.
+
+        The relay sends an SSE comment every 15 seconds while idle. Treat 45
+        seconds without any bytes as a dead connection and reconnect.
+
+        Only one stream is active. Opening another ends the earlier one with a
+        `superseded` event; a client that receives it must not reconnect
+        automatically. `Last-Event-ID` is ignored: only an acknowledgement
+        advances the queue.
+
+        One `data` line can exceed 33 MiB, because GitHub payloads can reach
+        25 MB and the body is base64-encoded. Configure client buffers to suit.
+      responses:
+        '200':
+          description: The event stream.
+          headers:
+            Cache-Control:
+              description: Always `no-store`.
+              schema:
+                type: string
+                const: no-store
+          content:
+            text/event-stream:
+              itemSchema:
+                oneOf:
+                  - $ref: '#/components/schemas/WebhookEvent'
+                  - $ref: '#/components/schemas/SupersededEvent'
+              examples:
+                delivery:
+                  summary: One delivery, followed by a keep-alive comment
+                  externalValue: ./examples/events.txt
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
+  /v1/receipts/{receipt_id}/ack:
+    post:
+      operationId: acknowledgeReceipt
+      tags: [consumer]
+      summary: Acknowledge a delivery
+      description: |
+        Removes the delivery from the queue. The removal is durable before the
+        response is sent. Repeating the most recent acknowledgement succeeds,
+        so a client can retry safely when it loses a response.
+      parameters:
+        - name: receipt_id
+          in: path
+          required: true
+          description: The `receipt_id` from the event.
+          schema:
+            $ref: '#/components/schemas/ReceiptId'
+      responses:
+        '204':
+          description: The delivery is acknowledged.
+        '400':
+          description: The receipt is not a UUID.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: |
+            The receipt is neither the outstanding delivery nor the one most
+            recently acknowledged. Discard it and continue reading the stream.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
+  /metrics:
+    get:
+      operationId: readMetrics
+      tags: [operations]
+      summary: Read Prometheus metrics
+      responses:
+        '200':
+          description: Metrics in the Prometheus text format.
+          content:
+            text/plain:
+              schema:
+                type: string
+  /webhooks/github:
+    servers:
+      - url: https://{host}
+        description: Public origin. Requests no client certificate.
+        variables:
+          host:
+            default: relay.example.com
+    post:
+      operationId: receiveGithubWebhook
+      tags: [ingress]
+      summary: Receive a GitHub delivery
+      description: |
+        Called by GitHub, not by consumers. The signature is checked over the
+        raw body. A `202` means the delivery is already on durable storage.
+        GitHub does not retry failed deliveries automatically.
+      security:
+        - githubSignature: []
+      parameters:
+        - name: X-GitHub-Event
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: X-GitHub-Delivery
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {}
+          application/x-www-form-urlencoded:
+            schema: {}
+      responses:
+        '202':
+          description: The delivery is durably queued.
+        '400':
+          description: A required GitHub header is missing or malformed.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: The signature is missing, malformed or incorrect.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '408':
+          description: The body did not arrive in time.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '413':
+          description: The body exceeds the configured limit.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: The queue is full, the relay is busy or storage failed.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /healthz:
+    servers:
+      - url: https://{host}
+        description: Public origin.
+        variables:
+          host:
+            default: relay.example.com
+    get:
+      operationId: checkHealth
+      tags: [operations]
+      summary: Check that the relay can accept deliveries
+      security: []
+      responses:
+        '204':
+          description: The relay is running and its storage is usable.
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
+components:
+  securitySchemes:
+    clientCertificate:
+      type: mutualTLS
+      description: |
+        A certificate issued by the configured client CA and listed
+        individually by the operator. Any other client is refused during the
+        TLS handshake and receives no HTTP response.
+    githubSignature:
+      type: apiKey
+      in: header
+      name: X-Hub-Signature-256
+      description: |
+        `sha256=` followed by the hexadecimal HMAC-SHA256 of the raw body.
+  responses:
+    StorageUnavailable:
+      description: Storage is unavailable. Retry with backoff.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    ReceiptId:
+      type: string
+      format: uuid
+      description: Opaque identifier of one accepted delivery.
+      examples:
+        - 7f0c2f0e-6d0b-4c1c-9a3a-0b8f2c6f4f55
+    WebhookEvent:
+      type: object
+      required: [event, id, data]
+      properties:
+        event:
+          type: string
+          const: webhook
+        id:
+          $ref: '#/components/schemas/ReceiptId'
+        data:
+          type: string
+          contentMediaType: application/json
+          contentSchema:
+            $ref: '#/components/schemas/Delivery'
+    SupersededEvent:
+      type: object
+      description: Another stream took over. The connection then closes.
+      required: [event, data]
+      properties:
+        event:
+          type: string
+          const: superseded
+        data:
+          type: string
+          const: '{}'
+    Delivery:
+      type: object
+      description: |
+        A signed GitHub delivery. Ignore unknown properties: new ones may be
+        added.
+      required:
+        - receipt_id
+        - received_at
+        - delivery_id
+        - event
+        - signature_256
+        - body_base64
+      properties:
+        receipt_id:
+          $ref: '#/components/schemas/ReceiptId'
+        received_at:
+          type: string
+          format: date-time
+          description: When the relay accepted the delivery, in UTC.
+        delivery_id:
+          type: string
+          description: The `X-GitHub-Delivery` value.
+        event:
+          type: string
+          description: The `X-GitHub-Event` value.
+          examples: [check_run]
+        signature_256:
+          type: string
+          pattern: ^sha256=[0-9a-f]{64}$
+          description: |
+            The `X-Hub-Signature-256` value, for checking the body again. Its
+            digits are in lower case.
+        content_type:
+          type: string
+          description: The `Content-Type` value, when GitHub sent one.
+          examples: [application/json]
+        hook_id:
+          type: string
+          description: The `X-GitHub-Hook-ID` value, when present.
+        installation_target_id:
+          type: string
+          description: |
+            The `X-GitHub-Hook-Installation-Target-ID` value, when present.
+        installation_target_type:
+          type: string
+          description: |
+            The `X-GitHub-Hook-Installation-Target-Type` value, when present.
+        body_base64:
+          type: string
+          contentEncoding: base64
+          description: |
+            The exact bytes GitHub sent, in standard padded base64. Verify the
+            signature over the decoded bytes before parsing them.
+    Problem:
+      type: object
+      description: An RFC 9457 problem document.
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          const: about:blank
+        title:
+          type: string
+        status:
+          type: integer
+        code:
+          type: string
+          description: Stable machine-readable reason.
+          enum:
+            - missing_header
+            - invalid_header
+            - invalid_signature
+            - incomplete_body
+            - body_timeout
+            - body_too_large
+            - queue_full
+            - busy
+            - storage_unavailable
+            - invalid_receipt
+            - unknown_receipt

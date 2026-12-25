@@ -1,0 +1,42 @@
+---
+- name: Create the relay's group
+  ansible.builtin.group:
+    name: crystal
+    system: true
+
+- name: Create the relay's user
+  ansible.builtin.user:
+    name: crystal
+    group: crystal
+    system: true
+    create_home: false
+    home: "{{ relay_host_data }}"
+    shell: /usr/sbin/nologin
+
+- name: Prepare the volume
+  when: relay_host_device | length > 0
+  block:
+    - name: Wait for the volume to appear
+      ansible.builtin.wait_for:
+        path: "{{ relay_host_device }}"
+        timeout: 60
+
+    - name: Provide a file system
+      ansible.builtin.import_tasks: format.yml
+
+    # Without `nofail`, a missing volume would also stop SSH from starting.
+    - name: Mount the volume
+      ansible.posix.mount:
+        src: "{{ relay_host_device }}"
+        path: "{{ relay_host_data }}"
+        fstype: xfs
+        opts: defaults,nofail,nodev,noexec,nosuid
+        state: mounted
+
+- name: Let only the relay use the volume
+  ansible.builtin.file:
+    path: "{{ relay_host_data }}"
+    state: directory
+    owner: crystal
+    group: crystal
+    mode: "0700"
