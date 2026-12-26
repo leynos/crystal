@@ -7,6 +7,8 @@ documentation set.
 
 - [User guide](users-guide.md) explains how to use the generated project and
   its public build and test commands.
+- [Deployment guide](deployment-guide.md) explains how to run the relay on a
+  Scaleway instance.
 - [Developer guide](developers-guide.md) explains the local workflow and
   implementation tooling for contributors.
 - [Repository layout](repository-layout.md) explains the generated project's
@@ -16,6 +18,17 @@ documentation set.
   for Comments (RFC), and roadmap conventions used by this documentation set.
 - [Polonius borrow-checker policy](polonius.md) records the nightly compiler
   contract, borrow-centric design rules, and audit tags used by this project.
+
+## Design
+
+- [Crystal design](crystal-design.md) explains the relay's architecture,
+  guarantees, failure behaviour and verification.
+- [ADR 0001](adrs/adr-0001-store-the-queue-in-redb.md) records the choice of
+  redb as the durable queue store.
+- [ADR 0002](adrs/adr-0002-terminate-mutual-tls-in-caddy.md) records the choice
+  of Caddy to authenticate consumers.
+- [OpenAPI description](../openapi/crystal.yaml) defines the HTTP contract for
+  client authors.
 
 ## Rust reference material
 

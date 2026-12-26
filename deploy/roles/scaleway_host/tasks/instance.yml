@@ -1,0 +1,82 @@
+---
+# The compute module takes the first instance whose name merely contains the
+# requested name, so a similar name could make it change the wrong instance.
+- name: List the project's instances
+  ansible.builtin.uri:
+    url: >-
+      https://api.scaleway.com/instance/v1/zones/{{ scaleway_host_zone }}/servers?per_page=100&project={{
+      scaleway_host_project }}&name={{ scaleway_host_name | urlencode }}
+    headers:
+      X-Auth-Token: "{{ scaleway_host_token }}"
+  register: scaleway_host_matches
+  no_log: true
+
+- name: Refuse a name that is part of another instance's name
+  ansible.builtin.assert:
+    that: scaleway_host_matches.json.servers | rejectattr('name', 'equalto', scaleway_host_name) | length == 0
+    fail_msg: >-
+      Choose another scaleway_host_name: {{ scaleway_host_name }} also matches
+      {{ scaleway_host_matches.json.servers | map(attribute='name') | join(', ') }}.
+    quiet: true
+
+- name: Find the operating system image
+  ansible.builtin.uri:
+    url: >-
+      https://api.scaleway.com/marketplace/v2/local-images?type=instance_local&zone={{
+      scaleway_host_zone }}&image_label={{ scaleway_host_image }}
+  register: scaleway_host_images
+
+- name: Select the image that the instance type can start
+  ansible.builtin.set_fact:
+    scaleway_host_image_id: >-
+      {{ scaleway_host_images.json.local_images
+         | selectattr('compatible_commercial_types', 'contains', scaleway_host_type)
+         | map(attribute='id') | first }}
+
+- name: Provide a running instance
+  community.general.scaleway_compute:
+    api_token: "{{ scaleway_host_token }}"
+    region: "{{ scaleway_host_region }}"
+    project: "{{ scaleway_host_project }}"
+    query_parameters:
+      project: "{{ scaleway_host_project }}"
+    name: "{{ scaleway_host_name }}"
+    commercial_type: "{{ scaleway_host_type }}"
+    image: "{{ scaleway_host_image_id }}"
+    security_group: "{{ scaleway_host_group.scaleway_security_group.id }}"
+    public_ip: absent
+    state: running
+    wait: true
+  register: scaleway_host_instance
+
+# The address module creates a new address whenever it is not given an
+# identifier, so it runs only for an instance that has none.
+- name: Read the instance's addresses
+  ansible.builtin.uri:
+    url: >-
+      https://api.scaleway.com/instance/v1/zones/{{ scaleway_host_zone }}/servers/{{
+      scaleway_host_instance.msg.id }}
+    headers:
+      X-Auth-Token: "{{ scaleway_host_token }}"
+  register: scaleway_host_server
+  no_log: true
+
+- name: Find the instance's IPv4 address
+  ansible.builtin.set_fact:
+    scaleway_host_attached: >-
+      {{ scaleway_host_server.json.server.public_ips | selectattr('family', 'equalto', 'inet') }}
+
+- name: Attach a new address
+  community.general.scaleway_ip:
+    api_token: "{{ scaleway_host_token }}"
+    region: "{{ scaleway_host_region }}"
+    project: "{{ scaleway_host_project }}"
+    server: "{{ scaleway_host_instance.msg.id }}"
+  register: scaleway_host_new_address
+  when: scaleway_host_attached | length == 0
+
+- name: Record the address
+  ansible.builtin.set_fact:
+    scaleway_host_address: >-
+      {{ (scaleway_host_attached + [scaleway_host_new_address.scaleway_ip | default({})])
+         | map(attribute='address') | first }}

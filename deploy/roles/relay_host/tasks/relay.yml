@@ -1,0 +1,55 @@
+---
+- name: Install the relay
+  ansible.builtin.copy:
+    src: "{{ relay_host_binary }}"
+    dest: /usr/local/bin/crystal
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart the relay
+
+- name: Create the configuration directory
+  ansible.builtin.file:
+    path: /etc/crystal
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install the webhook secret
+  ansible.builtin.copy:
+    content: "{{ relay_host_webhook_secret }}"
+    dest: /etc/crystal/webhook-secret
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart the relay
+
+- name: Install the service
+  ansible.builtin.template:
+    src: crystal.service.j2
+    dest: /etc/systemd/system/crystal.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the relay
+
+- name: Start the relay
+  ansible.builtin.systemd_service:
+    name: crystal.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Apply a changed relay now
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait until the relay is healthy
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8080/healthz
+    status_code: 204
+  register: relay_host_health
+  until: relay_host_health is succeeded
+  retries: 15
+  delay: 1

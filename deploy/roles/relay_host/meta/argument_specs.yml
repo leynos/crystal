@@ -1,0 +1,52 @@
+---
+argument_specs:
+  main:
+    short_description: Run the webhook relay behind Caddy
+    description:
+      - Mounts the data volume, installs the relay as a systemd service, and
+        configures Caddy to terminate TLS and check client certificates.
+      - Targets Rocky Linux 10.
+    options:
+      relay_host_name:
+        description: The DNS name that GitHub and the consumer connect to.
+        type: str
+        required: true
+      relay_host_binary:
+        description: Path on the controller of a C(crystal) binary for the host.
+        type: path
+        required: true
+      relay_host_webhook_secret:
+        description: The secret configured in GitHub.
+        type: str
+        required: true
+        no_log: true
+      relay_host_client_ca:
+        description:
+          - Path on the controller of the certificate authority that issued the
+            client certificates, in PEM format.
+        type: path
+        required: true
+      relay_host_client_certificates:
+        description:
+          - Paths on the controller of the client certificates to accept, in PEM
+            format. List the old and the new certificate while replacing one.
+        type: list
+        elements: path
+        required: true
+      relay_host_device:
+        description:
+          - The data volume's device. It is formatted as XFS if it is all zeros, and
+            refused if it holds anything but XFS. When empty, O(relay_host_data) must already be a mount.
+        type: path
+        default: ""
+      relay_host_data:
+        description: Where the data volume is mounted.
+        type: path
+        default: /srv/crystal
+      relay_host_tls_issuer:
+        description:
+          - Where Caddy obtains the server certificate. V(internal) uses a
+            private authority on the host and exists for tests.
+        type: str
+        choices: [acme, internal]
+        default: acme

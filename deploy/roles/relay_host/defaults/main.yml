@@ -1,0 +1,4 @@
+---
+relay_host_device: ""
+relay_host_data: /srv/crystal
+relay_host_tls_issuer: acme

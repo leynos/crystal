@@ -1,0 +1,9 @@
+---
+- name: Provide the data directory
+  ansible.builtin.import_tasks: storage.yml
+
+- name: Provide the relay
+  ansible.builtin.import_tasks: relay.yml
+
+- name: Provide the reverse proxy
+  ansible.builtin.import_tasks: caddy.yml

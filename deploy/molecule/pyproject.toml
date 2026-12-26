@@ -1,0 +1,14 @@
+# The tools that run the deployment tests. `uv run --locked` installs them.
+[project]
+name = "crystal-deploy-tools"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = [
+  "ansible-core==2.20.5",
+  "ansible-lint>=26,<27",
+  "molecule>=26,<27",
+  "molecule-plugins[podman]>=26,<27",
+]
+
+[tool.uv]
+package = false

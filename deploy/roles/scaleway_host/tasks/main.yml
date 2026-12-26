@@ -1,0 +1,28 @@
+---
+- name: Require an API key
+  ansible.builtin.assert:
+    that: scaleway_host_token | length > 0
+    fail_msg: Export the API key's secret as SCW_SECRET_KEY.
+    quiet: true
+
+- name: Provide the network rules
+  ansible.builtin.import_tasks: network.yml
+
+- name: Provide the instance
+  ansible.builtin.import_tasks: instance.yml
+
+- name: Provide the data volume
+  df12.scaleway.block_volume:
+    api_token: "{{ scaleway_host_token }}"
+    zone: "{{ scaleway_host_zone }}"
+    project_id: "{{ scaleway_host_project }}"
+    name: "{{ scaleway_host_name }}-data"
+    size_gb: "{{ scaleway_host_volume_gb }}"
+    server_id: "{{ scaleway_host_instance.msg.id }}"
+  register: scaleway_host_volume
+
+- name: Report the host
+  ansible.builtin.set_fact:
+    scaleway_host_result:
+      address: "{{ scaleway_host_address }}"
+      device: "{{ scaleway_host_volume.device }}"

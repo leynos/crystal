@@ -1,0 +1,34 @@
+---
+# Creates the relay's host on Scaleway, then configures it. See
+# docs/deployment-guide.md for the variables and the steps around this playbook.
+- name: Provide the host
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  roles:
+    - role: scaleway_host
+
+  post_tasks:
+    - name: Add the host to the inventory
+      ansible.builtin.add_host:
+        name: "{{ scaleway_host_result.address }}"
+        groups: relay
+        ansible_user: root
+        relay_host_device: "{{ scaleway_host_result.device }}"
+
+    - name: Report the address
+      ansible.builtin.debug:
+        msg: "Point {{ relay_host_name }} at {{ scaleway_host_result.address }}"
+
+- name: Configure the relay
+  hosts: relay
+  gather_facts: false
+
+  pre_tasks:
+    - name: Wait for the host to accept connections
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+  roles:
+    - role: relay_host

@@ -1,0 +1,26 @@
+---
+- name: Create client certificates
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Create the certificates in the scenario's temporary directory
+      ansible.builtin.command:
+        argv:
+          - "{{ playbook_dir }}/files/make-certificates.sh"
+          - "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/certificates"
+      changed_when: true
+
+- name: Make the container's mounts behave like a host's
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    # systemd shares its mounts on a host but not in a container, where a
+    # service would then not see the credentials that systemd mounts for it.
+    # The mount module cannot change propagation.
+    - name: Share the root mount # noqa: command-instead-of-module
+      ansible.builtin.command:
+        cmd: mount --make-rshared /
+      changed_when: true

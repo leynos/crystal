@@ -1,0 +1,59 @@
+---
+- name: Enable the EPEL repository
+  ansible.builtin.dnf:
+    name: epel-release
+    state: present
+
+- name: Install Caddy
+  ansible.builtin.dnf:
+    name: caddy
+    state: present
+
+- name: Install the client certificate authority
+  ansible.builtin.copy:
+    src: "{{ relay_host_client_ca }}"
+    dest: /etc/caddy/client-ca.pem
+    owner: root
+    group: caddy
+    mode: "0640"
+  notify: Reload Caddy
+
+- name: Install the accepted client certificates
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/caddy/client-{{ index }}.pem"
+    owner: root
+    group: caddy
+    mode: "0640"
+  loop: "{{ relay_host_client_certificates }}"
+  loop_control:
+    index_var: index
+  notify: Reload Caddy
+
+- name: Configure the sites
+  ansible.builtin.template:
+    src: Caddyfile.j2
+    dest: /etc/caddy/Caddyfile
+    owner: root
+    group: caddy
+    mode: "0640"
+    validate: caddy validate --adapter caddyfile --config %s
+  notify: Reload Caddy
+
+- name: Start Caddy
+  ansible.builtin.systemd_service:
+    name: caddy.service
+    enabled: true
+    state: started
+
+- name: Look for a host firewall
+  ansible.builtin.service_facts:
+
+- name: Open the public ports in the host firewall
+  ansible.posix.firewalld:
+    port: "{{ item }}/tcp"
+    state: enabled
+    permanent: true
+    immediate: true
+  loop: [80, 443, 8443]
+  when: ansible_facts.services['firewalld.service'].state | default('stopped') == 'running'

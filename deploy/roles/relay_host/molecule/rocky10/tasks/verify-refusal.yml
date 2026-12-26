@@ -1,0 +1,36 @@
+---
+- name: Record the volume
+  ansible.builtin.stat:
+    path: "{{ relay_host_refused_volume }}"
+    checksum_algorithm: sha256
+  register: relay_host_before
+
+- name: Forget any earlier refusal
+  ansible.builtin.set_fact:
+    relay_host_refusal: ""
+
+- name: Offer the volume to the role
+  block:
+    - name: Run the formatting tasks
+      ansible.builtin.include_role:
+        name: relay_host
+        tasks_from: format
+      vars:
+        relay_host_device: "{{ relay_host_refused_volume }}"
+  rescue:
+    - name: Record the refusal
+      ansible.builtin.set_fact:
+        relay_host_refusal: "{{ ansible_failed_result.msg }}"
+
+- name: Read the volume again
+  ansible.builtin.stat:
+    path: "{{ relay_host_refused_volume }}"
+    checksum_algorithm: sha256
+  register: relay_host_after
+
+- name: Check that the volume was refused and left alone
+  ansible.builtin.assert:
+    that:
+      - "'holds data but no recognizable file system' in relay_host_refusal"
+      - relay_host_after.stat.checksum == relay_host_before.stat.checksum
+    quiet: true

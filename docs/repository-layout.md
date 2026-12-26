@@ -28,8 +28,17 @@ compact and omits build output such as `target/`.
 
 │       └── release.yml
 
+├── deploy/
+│   ├── group_vars/
+│   ├── molecule/
+│   ├── roles/
+│   ├── requirements.yml
+│   └── site.yml
 ├── docs/
+│   ├── adrs/
 │   ├── contents.md
+│   ├── crystal-design.md
+│   ├── deployment-guide.md
 │   ├── developers-guide.md
 
 │   ├── polonius.md
@@ -37,17 +46,26 @@ compact and omits build output such as `target/`.
 │   ├── repository-layout.md
 │   ├── users-guide.md
 │   └── ...
+├── openapi/
+│   ├── crystal.yaml
+│   └── examples/
 ├── scripts/
 │   ├── build-tools-common.sh
 │   ├── check-build-tools.sh
 │   └── install-build-tools.sh
 ├── src/
 
+│   ├── adapters/
+│   ├── domain/
+│   ├── config.rs
 │   ├── lib.rs
-│   └── main.rs
+│   ├── main.rs
+│   ├── queue.rs
+│   ├── server.rs
+│   └── service/
 
 ├── tests/
-│   └── stub.rs
+│   └── relay/
 ├── tools/
 │   └── mold/
 │       ├── SHA256SUMS
@@ -92,10 +110,24 @@ compact and omits build output such as `target/`.
 - `.github/workflows/release.yml`: Builds and publishes binary release
   artefacts for the application flavour, with a dry-run dispatch.
 
+- `deploy/site.yml`: Creates the relay's host on Scaleway and configures it.
+- `deploy/roles/scaleway_host/`: Creates the instance, address, network rules
+  and data volume.
+- `deploy/roles/relay_host/`: Mounts the volume, installs the relay and
+  configures Caddy.
+- `deploy/roles/*/molecule/`: Tests each role in a Rocky Linux 10 container.
+- `deploy/molecule/`: Locks the versions of Ansible, `ansible-lint` and
+  Molecule.
+- `deploy/requirements.yml`: Pins the Ansible collections.
+- `docs/deployment-guide.md`: Explains how to deploy the relay.
 - `docs/`: Holds long-lived reference documentation, guides, style rules, and
   design material.
+- `docs/adrs/`: Holds Architecture Decision Records.
+- `docs/crystal-design.md`: Describes the relay's design.
 - `docs/contents.md`: Indexes the documentation set and should be updated when
   documentation files are added, renamed, or removed.
+- `openapi/crystal.yaml`: Defines the relay's HTTP contract.
+- `openapi/examples/`: Holds example payloads that the contract references.
 - `docs/users-guide.md`: Explains how to use the generated project and its
   public build and test commands.
 - `docs/developers-guide.md`: Explains the contributor workflow and local
@@ -107,8 +139,18 @@ compact and omits build output such as `target/`.
 - `docs/repository-layout.md`: Documents the repository tree and path
   responsibilities.
 
-- `src/lib.rs`: Contains library support for application logic and doctested
-  examples.
+- `src/domain/`: Defines deliveries, receipts and signature checks.
+- `src/service/`: Holds the relay's rules: accepting and acknowledging
+  deliveries, the consumer's stream, and the relay's lifecycle.
+- `src/queue.rs`: Defines the `DeliveryQueue` port and its durability contract.
+- `src/adapters/redb_queue.rs`, `src/adapters/redb_record.rs`: Implement the
+  queue port, and define the stored layout with its version.
+- `src/adapters/http/`: Holds one router for GitHub and one for the consumer.
+- `src/adapters/signature_text.rs`: Reads and writes the text form of a
+  signature.
+- `src/config.rs`: Reads settings from the environment.
+- `src/server.rs`: Runs both listeners until shutdown or a storage failure.
+- `src/lib.rs`: Declares the crate's modules.
 - `src/main.rs`: Contains the application entrypoint and top-level executable
   wiring.
 
@@ -116,8 +158,6 @@ compact and omits build output such as `target/`.
   by the Make targets.
 - `tests/`: Holds integration and behavioural tests that exercise public
   behaviour.
-- `tests/stub.rs`: Keeps the generated test directory valid until real tests
-  replace it.
 - `tools/mold/`: Pins the `mold` release version and the checksums the
   installer verifies.
 - `.yamllint.yml`: Extends the shared estate configuration with local ignores

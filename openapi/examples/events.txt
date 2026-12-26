@@ -1,0 +1,6 @@
+event: webhook
+id: 7f0c2f0e-6d0b-4c1c-9a3a-0b8f2c6f4f55
+data: {"receipt_id":"7f0c2f0e-6d0b-4c1c-9a3a-0b8f2c6f4f55","received_at":"2026-12-23T12:00:00Z","delivery_id":"72d3162e-cc78-11e3-81ab-4c9367dc0958","event":"check_run","signature_256":"sha256=4e097afc32671f69c5830aa44970cda46f045ae4892b3cdcce84d30327e46cc2","content_type":"application/json","body_base64":"eyJhY3Rpb24iOiJjb21wbGV0ZWQifQ=="}
+
+: keep-alive
+

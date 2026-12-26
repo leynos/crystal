@@ -1,0 +1,43 @@
+---
+argument_specs:
+  main:
+    short_description: Provide a Scaleway instance with a block volume
+    description:
+      - Creates a security group, an instance, a flexible IPv4 address and a
+        block storage volume, or reuses those that a previous run created.
+      - Reads the API key's secret from E(SCW_SECRET_KEY).
+      - Sets C(scaleway_host_result) to the instance's address and the volume's
+        device path. Never deletes anything.
+    options:
+      scaleway_host_project:
+        description: The project that owns every resource.
+        type: str
+        required: true
+      scaleway_host_ssh_sources:
+        description:
+          - IPv4 networks that may connect to SSH. Removing a network from the
+            list does not remove its rule from an existing security group.
+        type: list
+        elements: str
+        required: true
+      scaleway_host_name:
+        description: The name of the instance, and the prefix of the others.
+        type: str
+        default: crystal
+      scaleway_host_zone:
+        description: The zone, which must offer the instance type.
+        type: str
+        choices: [fr-par-1, nl-ams-1]
+        default: fr-par-1
+      scaleway_host_type:
+        description: The commercial type of the instance.
+        type: str
+        default: STARDUST1-S
+      scaleway_host_image:
+        description: The Marketplace label of the operating system image.
+        type: str
+        default: rockylinux_10
+      scaleway_host_volume_gb:
+        description: The size of the data volume in units of 10^9 bytes.
+        type: int
+        default: 10

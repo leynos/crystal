@@ -1,0 +1,6 @@
+---
+scaleway_host_name: crystal
+scaleway_host_zone: fr-par-1
+scaleway_host_type: STARDUST1-S
+scaleway_host_image: rockylinux_10
+scaleway_host_volume_gb: 10

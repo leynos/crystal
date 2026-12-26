@@ -6,3 +6,9 @@ __pycache__/
 # Untracked cache of the estate-wide en-GB-oxendict dictionary.
 .typos-oxendict-base.json
 .typos-oxendict-base.toml
+
+# Deployment settings, secrets and installed collections.
+deploy/.collections/
+deploy/.ansible/
+deploy/group_vars/all.yml
+deploy/secrets/

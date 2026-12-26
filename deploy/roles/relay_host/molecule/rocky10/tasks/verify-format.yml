@@ -1,0 +1,52 @@
+---
+- name: Create a blank volume
+  ansible.builtin.command:
+    argv: [truncate, --size=400M, /root/volume]
+    creates: /root/volume
+
+- name: Format the blank volume
+  ansible.builtin.include_role:
+    name: relay_host
+    tasks_from: format
+  vars:
+    relay_host_device: /root/volume
+
+- name: Read the new file system's identifier
+  ansible.builtin.command:
+    argv: [blkid, --probe, --match-tag, UUID, --output, value, /root/volume]
+  changed_when: false
+  register: relay_host_first_format
+
+- name: Run the same tasks again
+  ansible.builtin.include_role:
+    name: relay_host
+    tasks_from: format
+  vars:
+    relay_host_device: /root/volume
+
+- name: Read the identifier again
+  ansible.builtin.command:
+    argv: [blkid, --probe, --match-tag, UUID, --output, value, /root/volume]
+  changed_when: false
+  register: relay_host_second_format
+
+- name: Check that the file system was kept
+  ansible.builtin.assert:
+    that: relay_host_first_format.stdout == relay_host_second_format.stdout
+    quiet: true
+
+- name: Damage the file system's signature
+  ansible.builtin.command:
+    argv: [dd, if=/dev/zero, of=/root/volume, bs=512, count=1, conv=notrunc]
+  changed_when: true
+
+- name: Create a volume whose only data is at its end
+  ansible.builtin.shell:
+    cmd: truncate --size=400M /root/late-data && printf data >> /root/late-data
+    creates: /root/late-data
+
+- name: Check that the role refuses to format either
+  ansible.builtin.include_tasks: verify-refusal.yml
+  loop: [/root/volume, /root/late-data]
+  loop_control:
+    loop_var: relay_host_refused_volume
