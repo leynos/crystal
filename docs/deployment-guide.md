@@ -96,11 +96,13 @@ Running the playbook again applies changed settings and changes nothing else.
   `relay_host_client_certificates`, run the playbook, switch the consumer, then
   remove the old one and run it again. Removing a certificate from the list
   revokes it.
-- **Webhook secret:** Let the consumer empty the queue. Change the secret in
-  GitHub and in `webhook-secret`, run the playbook, then give the consumer the
-  new secret. The relay rejects deliveries signed with the other secret in
-  between, so redeliver those from GitHub. A delivery still queued from before
-  the change carries a signature made with the old secret.
+- **Webhook secret:** Give the consumer the new secret as well as the old one,
+  and have it accept a signature made with either. Then change the secret in
+  GitHub and in `webhook-secret`, and run the playbook. Remove the old secret
+  from the consumer only after it has processed every delivery that the relay
+  accepted before the playbook ran: those stay in the queue with signatures
+  made with the old secret. The relay rejects deliveries signed with the other
+  secret while GitHub and the relay differ, so redeliver those from GitHub.
 - **SSH networks:** Adding a network opens it. Removing one does not close it;
   delete its rule from the security group in Scaleway.
 
