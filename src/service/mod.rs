@@ -8,6 +8,8 @@ mod lifecycle;
 mod store;
 mod stream;
 
+use std::time::Duration;
+
 use bytes::Bytes;
 use thiserror::Error;
 use time::OffsetDateTime;
@@ -54,8 +56,9 @@ pub struct RelayService {
 impl RelayService {
     /// Creates a service over `queue`.
     ///
-    /// `now` supplies the time. The caller must supply a `new_receipt` that does
-    /// not repeat a receipt, because the queue does not check for one.
+    /// `now` supplies the time and `new_receipt` the receipts. The queue refuses
+    /// a delivery whose receipt is in use. It does not remember older receipts,
+    /// so `new_receipt` should never repeat one.
     pub fn new(
         queue: impl DeliveryQueue,
         secret: WebhookSecret,
@@ -130,6 +133,15 @@ impl RelayService {
     /// returned future has been dropped.
     pub async fn check_storage(&self) -> Result<QueueDepth, QueueError> {
         self.run_or_stop(Store::depth).await
+    }
+
+    /// Checks storage repeatedly, so that a failure stops even an idle relay.
+    ///
+    /// Completes only when a check has failed and the relay has stopped.
+    pub async fn check_storage_every(&self, period: Duration) {
+        while self.check_storage().await.is_ok() {
+            tokio::time::sleep(period).await;
+        }
     }
 
     /// Returns the time by the relay's clock.

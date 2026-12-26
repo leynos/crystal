@@ -42,6 +42,9 @@ pub enum QueueError {
     /// Accepting the delivery would exceed a limit. The queue still works.
     #[error("queue is full")]
     Full,
+    /// The receipt identifies another delivery. The queue still works.
+    #[error("receipt is already in use")]
+    DuplicateReceipt,
     /// Stored data cannot be interpreted.
     #[error("stored data is not usable: {0}")]
     Corrupt(&'static str),
@@ -55,12 +58,15 @@ pub enum QueueError {
 /// Implementations may block. A successful `enqueue` or `acknowledge` must
 /// survive a crash or loss of power that happens after it returns.
 pub trait DeliveryQueue: Send + Sync + 'static {
-    /// Appends a delivery.
+    /// Appends a delivery whose receipt is not in use.
+    ///
+    /// A receipt is in use while its delivery is stored, and while it is the
+    /// most recent one removed.
     ///
     /// # Errors
     ///
-    /// Returns [`QueueError::Full`] at a limit, or another variant when storage
-    /// is unusable.
+    /// Returns [`QueueError::Full`] at a limit, [`QueueError::DuplicateReceipt`]
+    /// for a receipt in use, or another variant when storage is unusable.
     fn enqueue(&self, delivery: &Delivery) -> Result<(), QueueError>;
 
     /// Returns the oldest delivery without removing it.

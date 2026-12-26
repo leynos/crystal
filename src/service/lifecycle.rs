@@ -39,9 +39,10 @@ impl Lifecycle {
 
     /// Stops the relay because its storage is unusable.
     ///
-    /// A full queue still works, so [`QueueError::Full`] changes nothing.
+    /// The queue still works after refusing a delivery, so a refusal changes
+    /// nothing.
     pub fn record_failure(&self, error: &QueueError) {
-        if matches!(error, QueueError::Full) {
+        if matches!(error, QueueError::Full | QueueError::DuplicateReceipt) {
             return;
         }
         let is_first = self

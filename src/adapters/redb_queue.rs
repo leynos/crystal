@@ -24,6 +24,7 @@ use crate::{
 };
 
 const DELIVERIES: TableDefinition<u64, Record> = TableDefinition::new("deliveries");
+const RECEIPTS: TableDefinition<u128, ()> = TableDefinition::new("receipts");
 const STATE: TableDefinition<&str, u128> = TableDefinition::new("state");
 
 const NEXT_SEQUENCE: &str = "next_sequence";
@@ -68,6 +69,7 @@ impl RedbQueue {
         let queue = Self { database, limits };
         let transaction = queue.begin_write()?;
         transaction.open_table(DELIVERIES).map_err(storage)?;
+        transaction.open_table(RECEIPTS).map_err(storage)?;
         transaction.open_table(STATE).map_err(storage)?;
         transaction.commit().map_err(storage)?;
         queue.check_versions()?;
@@ -115,9 +117,11 @@ impl DeliveryQueue for RedbQueue {
         let transaction = self.begin_write()?;
         {
             let mut deliveries = transaction.open_table(DELIVERIES).map_err(storage)?;
+            let mut receipts = transaction.open_table(RECEIPTS).map_err(storage)?;
             let mut state = transaction.open_table(STATE).map_err(storage)?;
             let stored = deliveries.len().map_err(storage)?;
             let total = self.admit(stored, read_state(&state, PENDING_BYTES)?, size)?;
+            claim(&mut receipts, &state, delivery.receipt())?;
             let sequence = u64::try_from(read_state(&state, NEXT_SEQUENCE)?)
                 .map_err(|_| QueueError::Corrupt("sequence out of range"))?;
             let record = (VERSION, metadata.as_slice(), delivery.body.as_ref());
@@ -139,10 +143,12 @@ impl DeliveryQueue for RedbQueue {
         let transaction = self.begin_write()?;
         let outcome = {
             let mut deliveries = transaction.open_table(DELIVERIES).map_err(storage)?;
+            let mut receipts = transaction.open_table(RECEIPTS).map_err(storage)?;
             let mut state = transaction.open_table(STATE).map_err(storage)?;
             match head_if(&deliveries, receipt)? {
                 Some(head) => {
                     deliveries.remove(head.sequence).map_err(storage)?;
+                    receipts.remove(stored_receipt(receipt)).map_err(storage)?;
                     let pending = read_state(&state, PENDING_BYTES)?.saturating_sub(head.size);
                     write_state(&mut state, PENDING_BYTES, pending)?;
                     write_state(&mut state, LAST_ACKNOWLEDGED, stored_receipt(receipt))?;
@@ -195,6 +201,22 @@ fn storage(error: impl std::error::Error + Send + Sync + 'static) -> QueueError 
 
 /// Returns the form in which the last acknowledged receipt is stored.
 fn stored_receipt(receipt: ReceiptId) -> u128 { Uuid::from(receipt).as_u128() }
+
+/// Records that `receipt` is in use, or refuses it if it already is.
+fn claim(
+    receipts: &mut Table<'_, u128, ()>,
+    state: &impl ReadableTable<&'static str, u128>,
+    receipt: ReceiptId,
+) -> Result<(), QueueError> {
+    let is_stored = receipts
+        .insert(stored_receipt(receipt), ())
+        .map_err(storage)?
+        .is_some();
+    if is_stored || outcome_for_other(state, receipt)? == AckOutcome::AlreadyRemoved {
+        return Err(QueueError::DuplicateReceipt);
+    }
+    Ok(())
+}
 
 /// Finds the head, provided that `receipt` identifies it.
 fn head_if(

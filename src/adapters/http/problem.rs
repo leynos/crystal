@@ -24,6 +24,7 @@ pub(super) enum Problem {
     BodyTimeout,
     BodyTooLarge,
     QueueFull,
+    DuplicateReceipt,
     Busy,
     StorageUnavailable,
     InvalidReceipt,
@@ -52,6 +53,10 @@ impl Problem {
             ),
             Self::BodyTooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "The body is too large"),
             Self::QueueFull => (StatusCode::SERVICE_UNAVAILABLE, "The queue is full"),
+            Self::DuplicateReceipt => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The new receipt is already in use",
+            ),
             Self::Busy => (StatusCode::SERVICE_UNAVAILABLE, "The relay is busy"),
             Self::StorageUnavailable => (StatusCode::SERVICE_UNAVAILABLE, "Storage is unavailable"),
             Self::InvalidReceipt => (StatusCode::BAD_REQUEST, "The receipt is not a UUID"),
@@ -69,6 +74,7 @@ impl Problem {
             Self::BodyTimeout => "body_timeout",
             Self::BodyTooLarge => "body_too_large",
             Self::QueueFull => "queue_full",
+            Self::DuplicateReceipt => "duplicate_receipt",
             Self::Busy => "busy",
             Self::StorageUnavailable => "storage_unavailable",
             Self::InvalidReceipt => "invalid_receipt",
@@ -81,6 +87,7 @@ impl From<QueueError> for Problem {
     fn from(error: QueueError) -> Self {
         match error {
             QueueError::Full => Self::QueueFull,
+            QueueError::DuplicateReceipt => Self::DuplicateReceipt,
             QueueError::Corrupt(_) | QueueError::Storage(_) => Self::StorageUnavailable,
         }
     }

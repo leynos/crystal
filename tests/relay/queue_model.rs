@@ -22,6 +22,7 @@ const LIMITS: QueueLimits = QueueLimits {
 #[derive(Clone, Debug)]
 enum Step {
     Enqueue(usize),
+    EnqueueKnownReceipt,
     AcknowledgeHead,
     AcknowledgeSecond,
     RepeatLast,
@@ -33,6 +34,7 @@ enum Step {
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         4 => (0_usize..1_000).prop_map(Step::Enqueue),
+        1 => Just(Step::EnqueueKnownReceipt),
         3 => Just(Step::AcknowledgeHead),
         1 => Just(Step::AcknowledgeSecond),
         1 => Just(Step::RepeatLast),
@@ -51,6 +53,11 @@ struct Model {
 
 impl Model {
     fn bytes(&self) -> u64 { self.waiting.iter().map(record_size).sum() }
+
+    /// Returns a receipt that is in use, if there is one.
+    fn receipt_in_use(&self) -> Option<ReceiptId> {
+        self.waiting.back().map(Delivery::receipt).or(self.last)
+    }
 
     fn has_room_for(&self, added: &Delivery) -> bool {
         self.waiting.len() < 4 && self.bytes() + record_size(added) <= LIMITS.bytes
@@ -80,7 +87,7 @@ impl Model {
 }
 
 /// Returns the stored size of a delivery built by `support::delivery`.
-fn record_size(delivery: &Delivery) -> u64 {
+pub fn record_size(delivery: &Delivery) -> u64 {
     let digest = "00".repeat(32);
     let before_digest = concat!(
         r#"{"receipt_id":"00000000-0000-0000-0000-000000000000","#,
@@ -128,6 +135,22 @@ fn enqueue(subject: &Subject, model: &mut Model, length: usize) -> Result<(), Te
     Ok(())
 }
 
+fn enqueue_known_receipt(subject: &Subject, model: &Model) -> Result<(), TestCaseError> {
+    let Some(receipt) = model.receipt_in_use() else {
+        return Ok(());
+    };
+    let mut repeated = delivery(Vec::new());
+    repeated.metadata.receipt_id = receipt;
+    let result = subject.queue.enqueue(&repeated);
+    let is_expected = if model.has_room_for(&repeated) {
+        matches!(result, Err(QueueError::DuplicateReceipt))
+    } else {
+        matches!(result, Err(QueueError::Full))
+    };
+    prop_assert!(is_expected, "a receipt in use is refused: {:?}", result);
+    Ok(())
+}
+
 fn check(subject: &Subject, model: &Model) -> Result<(), TestCaseError> {
     let head = subject.queue.head().expect("the head is readable");
     prop_assert_eq!(head.as_ref(), model.waiting.front(), "the oldest is first");
@@ -151,6 +174,7 @@ proptest! {
         for step in steps {
             match step {
                 Step::Enqueue(length) => enqueue(&subject, &mut model, length)?,
+                Step::EnqueueKnownReceipt => enqueue_known_receipt(&subject, &model)?,
                 Step::Restart => subject = subject.restarted().expect("the queue reopens"),
                 Step::LosePower(survivors) => {
                     subject = subject

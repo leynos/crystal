@@ -136,8 +136,8 @@ and the guarantees.
   header or an event: the adapters translate those, including the `sha256=`
   text form of a signature and the receipt in a path.
 - `RelayService` accepts and acknowledges deliveries. A storage failure during
-  either stops the relay. Whoever supplies its receipts must not repeat one,
-  because the queue does not check.
+  either stops the relay. The queue refuses a receipt that is in use, which
+  stops nothing.
 - `Subscription` releases deliveries in order. Only
   `RelayService::take_over_stream` creates one, and doing so ends the previous
   stream. A failed read is an error, not the end of the stream.
@@ -145,7 +145,8 @@ and the guarantees.
   commands that change it.
 - `RelayService::depth` is a query, and its failure stops nothing.
   `RelayService::check_storage` measures the queue too, but is a command that
-  stops the relay on failure. `/metrics` uses it.
+  stops the relay on failure. `server::run` repeats it every minute, and
+  `/metrics` uses `depth`.
 
 An operation whose failure must stop the relay goes through
 `RelayService::run_or_stop`. It records the failure in the blocking task,
@@ -170,6 +171,7 @@ The tests in `tests/relay/` use only public interfaces.
   A new queue operation needs a `Step` there.
 - `stalled.rs` holds storage operations back with a `Gate`, for behaviour that
   depends on a request ending before its commit.
+- `metrics.rs` gives each test its own recorder, so it can check exact values.
 - `binary.rs` starts the built program.
 
 ### Deployment tests

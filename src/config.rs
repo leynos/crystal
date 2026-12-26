@@ -1,9 +1,8 @@
 //! Settings read once from the environment at startup.
 
-use std::{net::SocketAddr, str::FromStr};
+use std::{io::Read, net::SocketAddr, str::FromStr};
 
-use camino::{Utf8Path, Utf8PathBuf};
-use cap_std::{ambient_authority, fs_utf8::Dir};
+use camino::Utf8PathBuf;
 use mockable::Env;
 use thiserror::Error;
 
@@ -71,27 +70,28 @@ impl Config {
             },
         })
     }
-
-    /// Reads the webhook secret, ignoring one trailing line ending.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the file cannot be read or holds no secret.
-    pub fn read_secret(&self) -> Result<WebhookSecret, ConfigError> {
-        let contents = read_file(&self.secret_file).map_err(ConfigError::UnreadableSecret)?;
-        let line = contents.strip_suffix(b"\n").unwrap_or(&contents);
-        let secret = line.strip_suffix(b"\r").unwrap_or(line);
-        Ok(WebhookSecret::new(secret)?)
-    }
 }
 
-fn read_file(path: &Utf8Path) -> std::io::Result<Vec<u8>> {
-    let name = path.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
-    let parent = path
-        .parent()
-        .filter(|directory| !directory.as_str().is_empty())
-        .unwrap_or_else(|| Utf8Path::new("."));
-    Dir::open_ambient_dir(parent, ambient_authority())?.read(name)
+/// Reads the webhook secret from `source`, ignoring one trailing line ending.
+///
+/// # Errors
+///
+/// Fails when `source` cannot be read or holds no secret.
+///
+/// # Examples
+///
+/// ```
+/// let secret = crystal::config::read_secret(&b"from GitHub\n"[..]);
+/// assert!(secret.is_ok(), "the line ending is not part of the secret");
+/// ```
+pub fn read_secret(mut source: impl Read) -> Result<WebhookSecret, ConfigError> {
+    let mut contents = Vec::new();
+    source
+        .read_to_end(&mut contents)
+        .map_err(ConfigError::UnreadableSecret)?;
+    let line = contents.strip_suffix(b"\n").unwrap_or(&contents);
+    let secret = line.strip_suffix(b"\r").unwrap_or(line);
+    Ok(WebhookSecret::new(secret)?)
 }
 
 fn required(env: &impl Env, name: &'static str) -> Result<String, ConfigError> {

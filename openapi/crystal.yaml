@@ -137,6 +137,8 @@ paths:
             text/plain:
               schema:
                 type: string
+        '503':
+          $ref: '#/components/responses/StorageUnavailable'
   /webhooks/github:
     servers:
       - url: https://{host}
@@ -351,6 +353,7 @@ components:
             - body_timeout
             - body_too_large
             - queue_full
+            - duplicate_receipt
             - busy
             - storage_unavailable
             - invalid_receipt

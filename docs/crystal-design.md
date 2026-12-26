@@ -169,11 +169,13 @@ stream, because the standard `EventSource` interface can send nothing else.
 
 ## 6. Storage
 
-One redb database holds two tables. A single write transaction updates both.
+One redb database holds three tables. A single write transaction updates them
+together.
 
 | Table        | Key             | Value                                                          |
 | ------------ | --------------- | -------------------------------------------------------------- |
 | `deliveries` | Sequence, `u64` | Format version, JSON metadata and body                         |
+| `receipts`   | Receipt, `u128` | Nothing; the key shows that the receipt is stored              |
 | `state`      | Name            | Next sequence, pending bytes and the last acknowledged receipt |
 
 _Table 2: Database tables._
@@ -181,6 +183,9 @@ _Table 2: Database tables._
 - The head is the lowest sequence. Sequences are never reused.
 - A receipt is a random UUID stored with its record. Sequences are not exposed,
   so a rebuilt queue cannot repeat an identifier the consumer has already seen.
+- The queue refuses a receipt that is stored or was the last one removed,
+  because release and acknowledgement rely on receipts to tell deliveries
+  apart. It forgets older ones, so the table stays as small as the queue.
 - Records carry a format version, and an unknown version stops startup. Startup
   checks the first and last record, not the bodies between them. No version
   opens a queue that holds a later version's records, so versions never
@@ -212,14 +217,16 @@ _Table 3: Failures and their effects._
 
 Exiting on a storage error is deliberate. After an input/output error redb
 refuses further work until the database is reopened, and a restart reopens it
-through the same recovery path as a crash. A failed read of the head has the
-same effect, and `/metrics` checks storage on purpose: an idle relay then
-restarts before GitHub's next delivery, not because of it. The failure counts
-even if the client that caused the read has gone.
+through the same recovery path as a crash. The relay also checks storage every
+minute, so an idle relay restarts before GitHub's next delivery, not because of
+it. `GET /metrics` only measures the queue: it reports a failure to its client
+and stops nothing.
 
-`GET /metrics` and `GET /v1/events` are therefore deliberate exceptions to the
-rule that a `GET` changes nothing. The first can stop a relay whose storage has
-failed, and the second ends the previous stream.
+`GET /v1/events` is the one deliberate exception to the rule that a `GET`
+changes nothing. Opening a stream ends the previous one, for the reason given in
+[section 5.2](#52-delivering-an-event). Releasing deliveries on it is also
+part of the relay's work, not a query, so a failed read of the head stops the
+relay. That failure counts even if the consumer has gone.
 
 Shutdown is bounded too. Connections have 10 seconds to finish, and storage
 work has 5 more. A commit abandoned then has not been acknowledged.
@@ -282,7 +289,9 @@ does.
   and acknowledge it. The relay offers no way to skip an event.
 - **Secret rotation:** GitHub and the relay change secrets at different moments.
   Deliveries signed with the other secret in between are rejected and need
-  redelivery.
+  redelivery. Deliveries queued before the change still carry the old
+  signature, so the consumer must accept both secrets until it has processed
+  them.
 
 ## 12. References
 

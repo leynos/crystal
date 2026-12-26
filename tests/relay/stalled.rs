@@ -167,11 +167,8 @@ async fn commit_that_fails_after_its_request_stops_the_relay() {
     assert_eq!(lifecycle.status(), Status::Failed, "a restart is needed");
 }
 
-#[rstest]
-#[case::stream("/v1/events")]
-#[case::metrics("/metrics")]
 #[tokio::test]
-async fn read_that_fails_after_its_request_stops_the_relay(#[case] path: &str) {
+async fn read_that_fails_after_its_request_stops_the_relay() {
     let gate = Arc::new(Gate::default());
     let queue = GatedQueue {
         queue: BrokenQueue,
@@ -179,7 +176,7 @@ async fn read_that_fails_after_its_request_stops_the_relay(#[case] path: &str) {
     };
     let relay = Relay::over(queue, IngressLimits::default()).expect("the relay starts");
     gate.close();
-    let request = Request::get(path)
+    let request = Request::get("/v1/events")
         .body(Body::empty())
         .expect("the request is valid");
     let answer = relay.consumer.clone().oneshot(request);

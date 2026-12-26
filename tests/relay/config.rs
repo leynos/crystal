@@ -1,10 +1,15 @@
 //! Settings are validated before anything starts.
 
-use std::io::Write;
+use std::io::Read;
 
-use crystal::config::{Config, ConfigError};
+use crystal::{
+    adapters::signature_text,
+    config::{Config, ConfigError, read_secret},
+};
 use mockable::MockEnv;
 use rstest::rstest;
+
+use crate::support::{TestResult, sign};
 
 const COMPLETE: [(&str, &str); 2] = [
     ("CRYSTAL_DATABASE", "/var/lib/crystal/queue.redb"),
@@ -58,31 +63,47 @@ fn bad_settings_are_named(#[case] change: (&'static str, &'static str), #[case] 
     );
 }
 
+/// Reports whether `contents` hold the secret that signs the tests' requests.
+fn holds_the_test_secret(contents: &[u8]) -> TestResult<bool> {
+    let signature = signature_text::parse(&sign(b"body")?)?;
+    let secret = read_secret(contents)?;
+    Ok(secret.verify(b"body", &signature).is_ok())
+}
+
 #[rstest]
-#[case::plain(b"secret", true)]
-#[case::trailing_newline(b"secret\n", true)]
-#[case::only_a_newline(b"\n", false)]
-#[case::empty(b"", false)]
-fn secret_file_is_checked(#[case] contents: &[u8], #[case] is_usable: bool) {
-    let mut file = tempfile::NamedTempFile::new().expect("a temporary file");
-    file.write_all(contents).expect("the secret is written");
-    let mut config = Config::from_env(&environment(("UNUSED", ""))).expect("defaults are valid");
-    config.secret_file = file.path().to_str().expect("a UTF-8 path").into();
-    let result = config.read_secret();
-    assert_eq!(
-        result.is_ok(),
-        is_usable,
-        "contents {contents:?}: {result:?}"
+#[case::plain(b"test-secret", true)]
+#[case::line_feed(b"test-secret\n", true)]
+#[case::carriage_return_and_line_feed(b"test-secret\r\n", true)]
+#[case::second_line_ending(b"test-secret\n\n", false)]
+#[case::trailing_space(b"test-secret ", false)]
+fn one_line_ending_is_ignored(#[case] contents: &[u8], #[case] expected: bool) {
+    let matches = holds_the_test_secret(contents).expect("a secret is read");
+    assert_eq!(matches, expected, "contents {contents:?}");
+}
+
+#[rstest]
+#[case::only_a_line_feed(b"\n")]
+#[case::empty(b"")]
+fn missing_secret_is_an_error(#[case] contents: &[u8]) {
+    let error = read_secret(contents).expect_err("there is no secret");
+    assert!(
+        matches!(error, ConfigError::UnusableSecret(_)),
+        "unexpected error: {error:?}"
     );
 }
 
+/// A source that cannot be read.
+struct Unreadable;
+
+impl Read for Unreadable {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("the disk failed"))
+    }
+}
+
 #[test]
-fn missing_secret_file_is_an_error() {
-    let directory = tempfile::tempdir().expect("a temporary directory");
-    let mut config = Config::from_env(&environment(("UNUSED", ""))).expect("defaults are valid");
-    let missing = directory.path().join("missing");
-    config.secret_file = missing.to_str().expect("a UTF-8 path").into();
-    let error = config.read_secret().expect_err("there is no such file");
+fn unreadable_secret_is_an_error() {
+    let error = read_secret(Unreadable).expect_err("nothing can be read");
     assert!(
         matches!(error, ConfigError::UnreadableSecret(_)),
         "unexpected error: {error:?}"

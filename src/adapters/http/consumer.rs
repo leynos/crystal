@@ -167,12 +167,9 @@ async fn acknowledge(
     response
 }
 
-/// Renders every metric, after checking and measuring the queue.
-///
-/// The check stops the relay when the queue is unreadable. A restart may repair
-/// storage before GitHub sends the next delivery.
+/// Renders every metric, after measuring the queue.
 async fn render_metrics(State(metrics): State<Metrics>) -> Result<String, Problem> {
-    let depth = metrics.service.check_storage().await?;
+    let depth = metrics.service.depth().await?;
     record_depth(&depth, metrics.service.now());
     Ok(metrics.handle.render())
 }

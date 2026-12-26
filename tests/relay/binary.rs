@@ -129,6 +129,25 @@ async fn accepted_delivery_survives_a_kill() {
     }
 }
 
+#[test]
+fn missing_secret_file_stops_startup() {
+    let directory = TempDir::new().expect("a temporary directory");
+    let output = Command::new(assert_cmd::cargo::cargo_bin!("crystal"))
+        .env("CRYSTAL_DATABASE", directory.path().join("queue.redb"))
+        .env(
+            "CRYSTAL_WEBHOOK_SECRET_FILE",
+            directory.path().join("missing"),
+        )
+        .output()
+        .expect("the program runs");
+    assert!(!output.status.success(), "the relay must not start");
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        message.contains("cannot open the webhook secret"),
+        "the reason is missing from: {message}"
+    );
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn termination_ends_an_open_stream_cleanly() {

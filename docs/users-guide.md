@@ -32,7 +32,8 @@ consumer follows these steps:
 
 1. Open `GET /v1/events` and read events as they arrive.
 2. Decode `body_base64` and check it against `signature_256`, using the webhook
-   secret.
+   secret. While the secret is being changed, accept the old one too, because
+   queued deliveries keep their original signatures.
 3. Store or process the delivery, ignoring a `receipt_id` seen before.
 4. Send `POST /v1/receipts/{receipt_id}/ack`. The next event follows.
 
@@ -45,7 +46,8 @@ that cannot be processed after recording them elsewhere.
 
 ## Metrics
 
-`GET /metrics` on the consumer listener serves Prometheus metrics:
+`GET /metrics` on the consumer listener serves Prometheus metrics, or answers
+`503` if the queue cannot be read:
 
 | Metric                              | Meaning                                               |
 | ----------------------------------- | ----------------------------------------------------- |

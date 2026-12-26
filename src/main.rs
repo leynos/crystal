@@ -2,12 +2,17 @@
 
 use std::{io, time::Duration};
 
+use camino::Utf8Path;
+use cap_std::{
+    ambient_authority,
+    fs_utf8::{Dir, File},
+};
 use crystal::{
     adapters::{
         http::{IngressLimits, consumer_router, ingress_router},
         redb_queue::RedbQueue,
     },
-    config::Config,
+    config::{Config, read_secret},
     domain::ReceiptId,
     server::{self, Site, Sites},
     service::RelayService,
@@ -43,7 +48,8 @@ async fn run(config: Config) -> eyre::Result<()> {
     let metrics = PrometheusBuilder::new()
         .install_recorder()
         .wrap_err("cannot install the metrics recorder")?;
-    let secret = config.read_secret()?;
+    let secret_file = open_file(&config.secret_file).wrap_err("cannot open the webhook secret")?;
+    let secret = read_secret(secret_file)?;
     let queue = RedbQueue::open(&config.database, config.limits)
         .wrap_err_with(|| format!("cannot open {}", config.database))?;
     let service = RelayService::new(queue, secret, OffsetDateTime::now_utc, ReceiptId::random);
@@ -66,9 +72,18 @@ async fn run(config: Config) -> eyre::Result<()> {
         consumer = %config.consumer_address,
         "relay started"
     );
-    server::run(service.lifecycle().clone(), sites, shutdown_signal()).await?;
+    server::run(&service, sites, shutdown_signal()).await?;
     tracing::info!("relay stopped");
     Ok(())
+}
+
+fn open_file(path: &Utf8Path) -> io::Result<File> {
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let parent = path
+        .parent()
+        .filter(|directory| !directory.as_str().is_empty())
+        .unwrap_or_else(|| Utf8Path::new("."));
+    Dir::open_ambient_dir(parent, ambient_authority())?.open(name)
 }
 
 /// Completes on an interrupt or, on Unix, a termination signal.
