@@ -218,9 +218,10 @@ _Table 3: Failures and their effects._
 Exiting on a storage error is deliberate. After an input/output error redb
 refuses further work until the database is reopened, and a restart reopens it
 through the same recovery path as a crash. The relay also checks storage every
-minute, so an idle relay restarts before GitHub's next delivery, not because of
-it. `GET /metrics` only measures the queue: it reports a failure to its client
-and stops nothing.
+minute, so an idle relay finds a failure within about a minute instead of
+waiting for GitHub's next delivery. A delivery that arrives before the check
+still fails. `GET /metrics` only measures the queue: it reports a failure to
+its client and stops nothing.
 
 `GET /v1/events` is the one deliberate exception to the rule that a `GET`
 changes nothing. Opening a stream ends the previous one, for the reason given in

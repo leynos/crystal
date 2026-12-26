@@ -100,9 +100,10 @@ Running the playbook again applies changed settings and changes nothing else.
   and have it accept a signature made with either. Then change the secret in
   GitHub and in `webhook-secret`, and run the playbook. Remove the old secret
   from the consumer only after it has processed every delivery that the relay
-  accepted before the playbook ran: those stay in the queue with signatures
-  made with the old secret. The relay rejects deliveries signed with the other
-  secret while GitHub and the relay differ, so redeliver those from GitHub.
+  accepted before it restarted with the new secret, which includes any that
+  arrived while the playbook ran. Those keep signatures made with the old
+  secret. The relay rejects deliveries signed with the other secret while
+  GitHub and the relay differ, so redeliver those from GitHub.
 - **SSH networks:** Adding a network opens it. Removing one does not close it;
   delete its rule from the security group in Scaleway.
 

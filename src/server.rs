@@ -45,7 +45,7 @@ pub struct Sites {
 /// Serves requests until `shutdown` completes, then drains connections.
 ///
 /// It also checks storage every minute, because an idle relay would otherwise
-/// find a failure only when GitHub sends the next delivery.
+/// not find a failure until GitHub sent the next delivery.
 ///
 /// # Errors
 ///
